@@ -1036,19 +1036,14 @@ def navigate_with_costmap(
     else:
         eff_px_per_sec = cmap.px_per_sec * (1.75 if mount else 1.0)
     mounted = False
-    if is_fly_mode:
-        # Mount up now; leg 0 of fly_to_bearing will align heading first and climb via W+Space
-        img_init = capture_client(gw=gw)
-        if not vision.check_hud_state(img_init).get("is_flying"):
-            act_mod.toggle_mount()
-        mounted = True
-    elif mount:
+    if mount and not is_fly_mode:
         act_mod.toggle_mount()
         mounted = True
 
     history: List[Dict[str, object]] = []
     arrived = False
     obstacles_added = 0
+    landing = None
 
     try:
         for leg_idx in range(max_legs):
@@ -1077,6 +1072,10 @@ def navigate_with_costmap(
                     land=False,
                     abort_fn=abort_fn,
                 )
+                if not res["ok"]:
+                    history.append({"leg": leg_idx, "seg": seg, "flight": res})
+                    return {"ok": False, "error": res["reason"], "cur_xy": list(cur_xy), "history": history}
+                mounted = True
             else:
                 res = nav_mod.approach_poi(
                     target_bearing=bearing,
@@ -1107,6 +1106,9 @@ def navigate_with_costmap(
             )
             if loc_after["ok"] and float(loc_after["confidence"]) >= 0.46 and loc_jump <= max_phys_jump:
                 new_xy = (float(loc_after["x"]), float(loc_after["y"]))
+            elif is_fly_mode:
+                history.append({"leg": leg_idx, "seg": seg, "localization": loc_after})
+                return {"ok": False, "error": "flight_position_unconfirmed", "cur_xy": list(cur_xy), "history": history}
             else:
                 # Fallback to dead-reckoning (discounted if unstuck fired)
                 scale = 0.35 if int(res.get("unstuck_count", 0)) > 0 else 0.85
@@ -1152,11 +1154,11 @@ def navigate_with_costmap(
                     pass
                 break
     finally:
-        if is_fly_mode and mounted:
-            nav_mod.safe_land(dismount=True, abort_fn=abort_fn)
-        elif mounted:
+        if mounted and not is_fly_mode:
             act_mod.toggle_mount()
 
+    if is_fly_mode and mounted:
+        landing = nav_mod.safe_land(dismount=True, abort_fn=abort_fn)
     # Check final arrival after completing the last leg
     final_dist = math.hypot(goal_xy[0] - cur_xy[0], goal_xy[1] - cur_xy[1])
     if final_dist <= arrive_px:
@@ -1167,7 +1169,8 @@ def navigate_with_costmap(
     cmap.memory.save(mem_path)
 
     return {
-        "ok": arrived,
+        "ok": arrived and (landing is None or landing["ok"]),
+        "landing": landing,
         "arrived": arrived,
         "mount": mount,
         "final_xy": [round(cur_xy[0], 1), round(cur_xy[1], 1)],

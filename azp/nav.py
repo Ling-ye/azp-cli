@@ -10,7 +10,7 @@ from scipy import ndimage
 
 from . import actions
 from . import input_ctl as ctl
-from . import vision
+from . import ocr_tpl, vision
 from .win import capture_client, find_game_window, focus_game
 
 
@@ -167,6 +167,7 @@ def approach_poi(
     spam_f: bool = True,
     unstuck: bool = True,
     abort_fn=None,
+    turn_step_delay: float = 0.010,
 ) -> Dict[str, object]:
     """Turn toward target_bearing (0=N, 90=E) using current player arrow heading and sprint forward.
 
@@ -207,7 +208,7 @@ def approach_poi(
             if abs(step_dx) <= 25:
                 break
             # Keep per-step delta <= ~38px so Unity Raw Input never drops large single-frame deltas
-            actions.turn_camera(step_dx, 0, steps=max(8, abs(step_dx) // 35), step_delay=0.010)
+            actions.turn_camera(step_dx, 0, steps=max(8, abs(step_dx) // 35), step_delay=turn_step_delay)
             turned_dx += step_dx
             expected_h = (cur_heading + (step_dx / gain)) % 360.0
             time.sleep(0.12)
@@ -266,44 +267,70 @@ def approach_poi(
     }
 
 
+def detect_mount_state(img, hud) -> str:
+    """Resolve ambiguous PC mount controls before sending a toggle or descent input."""
+    if not hud["in_world_hud"]:
+        return "unknown"
+    if hud["is_flying"]:
+        return "flying"
+    if not ocr_tpl.is_ocr_available():
+        return "unknown"
+    hints = ocr_tpl.ocr_roi(img, roi=(1550, 510, 1890, 820), min_score=0.75)
+    labels = ["".join(str(item["text"]).split()) for item in hints["items"]]
+    if any("降低高度" in label or "下降高度" in label for label in labels):
+        return "flying"
+    if any("退出骑乘" in label for label in labels) and any("下降" in label for label in labels):
+        return "flying"
+    # The standalone mount action and its wheel appear together on foot.
+    if any(label in ("骑乘", "骑乘T") for label in labels) and any("骑乘轮盘" in label for label in labels):
+        return "on_foot"
+    return "unknown"
+
+
 def safe_land(max_sec: float = 6.5, dismount: bool = True, abort_fn=None) -> Dict[str, object]:
-    """Safely descend with Ctrl until touchdown (viewport stops shifting), then dismount with T (zero fall damage)."""
+    """Pulse descent. A still viewport can also mean hovering, so never toggle T from it."""
+    if not math.isfinite(max_sec) or max_sec < 0:
+        raise ValueError("max_sec must be finite and non-negative")
+    if abort_fn is not None and abort_fn():
+        return {"ok": False, "aborted": True, "reason": "user_takeover", "descend_sec": 0.0}
     gw = focus_game()
     img = capture_client(gw=gw)
     hud = vision.check_hud_state(img)
-    if not hud.get("is_flying"):
-        return {"ok": True, "was_flying": False, "descend_sec": 0.0, "hud": hud}
-
-    t0 = time.time()
-    prev_img = img
+    state = detect_mount_state(img, hud)
+    was_flying = {"flying": True, "on_foot": False, "unknown": None}[state]
+    deadline = time.monotonic() + max_sec
+    held = 0.0
     settled_streak = 0
-    while time.time() - t0 < max_sec:
+    reason = "mount_state_unknown"
+    while state == "flying":
         if abort_fn is not None and abort_fn():
-            return {"ok": False, "aborted": True, "descend_sec": round(time.time() - t0, 2)}
-        ctl.hold_keys(["ctrl"], 0.65)
-        cur_img = capture_client(gw=gw)
-        cur_hud = vision.check_hud_state(cur_img)
-        if not cur_hud.get("is_flying"):
-            return {"ok": True, "was_flying": True, "descend_sec": round(time.time() - t0, 2), "hud": cur_hud}
-        # Compare lower/central viewport (excluding wings at top) to detect touchdown stall
-        diff = vision.frame_diff(prev_img, cur_img, roi=(280, 560, 1640, 920))
-        prev_img = cur_img
-        if diff < 3.0:
-            settled_streak += 1
+            reason = "user_takeover"
+            break
+        pulse = min(0.65, deadline - time.monotonic())
+        if pulse <= 0:
+            reason = "descent_timeout"
+            break
+        ctl.hold_keys(["ctrl"], pulse)
+        held += pulse
+        prev_img, img = img, capture_client(gw=gw)
+        hud = vision.check_hud_state(img)
+        state = detect_mount_state(img, hud)
+        if state == "flying":
+            diff = vision.frame_diff(prev_img, img, roi=(280, 560, 1640, 920))
+            settled_streak = settled_streak + 1 if diff < 3.0 else 0
             if settled_streak >= 2:
+                reason = "check_ground_contact" if dismount else "viewport_settled"
                 break
-        else:
-            settled_streak = 0
-
-    if dismount:
-        ctl.tap("t", hold=0.06, after=0.95)
-    final_hud = vision.check_hud_state(capture_client(gw=gw))
+    if state == "on_foot":
+        reason = "on_foot"
     return {
-        "ok": True,
-        "was_flying": True,
-        "descend_sec": round(time.time() - t0, 2),
-        "dismounted": not final_hud.get("is_flying", False),
-        "hud": final_hud,
+        "ok": reason in ("on_foot", "viewport_settled"),
+        "reason": reason,
+        "aborted": reason == "user_takeover",
+        "was_flying": was_flying,
+        "dismounted": state == "on_foot" and was_flying is True,
+        "descend_sec": round(held, 2),
+        "hud": hud,
     }
 
 
@@ -318,20 +345,26 @@ def fly_to_bearing(
     """3D flight navigation: auto-summon flying mount (T), climb vertically (Space, never S), align compass, and cruise.
 
     If blocked by a cliff or canopy (minimap diff < 2.5), climbs vertically with Space instead of sidestepping.
-    Set ``land=True`` to safely descend with Ctrl until ground touchdown and dismount (zero fall damage).
+    Set ``land=True`` to request descent and surface an unverified landing to the caller.
     """
+    if abort_fn is not None and abort_fn():
+        return {"ok": False, "aborted": True, "reason": "user_takeover"}
     gw = focus_game()
     img0 = capture_client(gw=gw)
     hud0 = vision.check_hud_state(img0)
     took_off = False
-    if not hud0.get("is_flying"):
+    state = detect_mount_state(img0, hud0)
+    if state == "unknown":
+        return {"ok": False, "reason": "mount_state_unknown", "hud_after": hud0}
+    if state == "on_foot":
+        if abort_fn is not None and abort_fn():
+            return {"ok": False, "aborted": True, "reason": "user_takeover"}
         ctl.tap("t", hold=0.06, after=1.05)
+        img = capture_client(gw=gw)
+        hud = vision.check_hud_state(img)
+        if detect_mount_state(img, hud) != "flying":
+            return {"ok": False, "reason": "takeoff_unconfirmed", "hud_after": hud}
         took_off = True
-        if not vision.check_hud_state(capture_client(gw=gw)).get("is_flying"):
-            # Blocked by rock overhang or tight geometry -> step back briefly and retry takeoff
-            ctl.hold_keys(["s"], 0.65)
-            time.sleep(0.15)
-            ctl.tap("t", hold=0.06, after=1.05)
 
     # Align compass cleanly first so any forward+up climb heads straight toward target_bearing
     align_res = approach_poi(
@@ -343,7 +376,9 @@ def fly_to_bearing(
         abort_fn=abort_fn,
     )
     if align_res.get("aborted"):
-        return {"ok": False, "aborted": True, "align": align_res}
+        return {"ok": False, "aborted": True, "reason": "user_takeover", "align": align_res}
+    if not align_res["hud_after"]["in_world_hud"]:
+        return {"ok": False, "reason": "world_hud_lost", "hud_after": align_res["hud_after"]}
 
     # In Azur Promilia, Space alone rises slowly while W+Space climbs steeply at ~730 speed.
     # Start with a brief vertical Space lift, then hold W+Space to clear cliffs/canopies along target_bearing.
@@ -366,14 +401,14 @@ def fly_to_bearing(
         if abort_fn is not None and abort_fn():
             aborted = True
             break
-        seg = min(1.8, remaining)
+        seg = min(1.8 if boost else 0.65, remaining)
         keys = ["w", "shift"] if boost else ["w"]
         ctl.hold_keys(keys, seg)
         remaining -= seg
         cur_img = capture_client(gw=gw)
         cur_hud = vision.check_hud_state(cur_img)
         if not cur_hud["in_world_hud"]:
-            break
+            return {"ok": False, "reason": "world_hud_lost", "hud_after": cur_hud}
         cur_hp = float(cur_hud.get("hp_bright_ratio", 0.0))
         if cur_hud.get("hazard_vignette") or (
             hp_start > 0.25 and (hp_start - cur_hp) > 0.16 and not cur_hud.get("in_combat")
@@ -385,14 +420,32 @@ def fly_to_bearing(
         if mm_diff < 2.5 and remaining > 0.25:
             # Blocked by cliff wall -> lift with Space then climb diagonally with W+Space (never press S!)
             climbs_unstuck += 1
-            ctl.hold_keys(["space"], 1.4)
-            ctl.hold_keys(["w", "space"], 1.8)
+            rise = min(1.4, remaining)
+            ctl.hold_keys(["space"], rise)
+            remaining -= rise
+            climb = min(1.8, remaining)
+            if climb > 0.05:
+                if abort_fn is not None and abort_fn():
+                    aborted = True
+                    break
+                ctl.hold_keys(["w", "space"], climb)
+                remaining -= climb
             prev_img = capture_client(gw=gw)
 
     land_res = safe_land(dismount=True, abort_fn=abort_fn) if (land and not aborted and not aborted_hazard) else None
     img_end = capture_client(gw=gw)
+    reason = land_res["reason"] if land_res else "cruise_complete"
+    if aborted:
+        reason = "user_takeover"
+    elif aborted_hazard:
+        reason = "hazard_vignette"
+    final_hud = vision.check_hud_state(img_end)
+    if reason == "cruise_complete" and not final_hud["in_world_hud"]:
+        reason = "world_hud_lost"
     return {
-        "ok": (not aborted) and (not aborted_hazard),
+        "ok": reason == "cruise_complete" or bool(land_res and land_res["ok"]),
+        "aborted": aborted or bool(land_res and land_res.get("aborted")),
+        "reason": reason,
         "aborted_hazard": aborted_hazard,
         "took_off": took_off,
         "target_bearing": target_bearing,
@@ -400,7 +453,7 @@ def fly_to_bearing(
         "turned_dx": align_res.get("turned_dx"),
         "climbs_unstuck": climbs_unstuck,
         "landed": land_res,
-        "hud_after": vision.check_hud_state(img_end),
+        "hud_after": final_hud,
         "pois_after": detect_minimap_pois(img_end),
     }
 
@@ -591,10 +644,10 @@ def hunt_pois(
                 )
                 stats["flight_climbs"] += 1
                 entry["action"] = "fly_climb_poi"
-                entry["result"] = {"ok": f_res.get("ok"), "aborted_hazard": f_res.get("aborted_hazard")}
-                if f_res.get("aborted_hazard"):
+                entry["result"] = f_res
+                if not f_res["ok"]:
                     log.append(entry)
-                    stop_reason = "hazard_vignette"
+                    stop_reason = f_res.get("reason", "flight_interrupted")
                     break
             else:
                 walk_sec = min(3.0, max(0.7, dist_px / 18.0))

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -15,6 +16,13 @@ from azp.win import capture_background, capture_client, check_input_privilege, f
 
 def _is_mumu(args: argparse.Namespace) -> bool:
     return getattr(args, "backend", "pc") == "mumu"
+
+
+def nonnegative_seconds(value: str) -> float:
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds < 0:
+        raise argparse.ArgumentTypeError("expected a finite, non-negative duration")
+    return seconds
 
 
 def _open_mumu(args: argparse.Namespace) -> mumu.MumuExtras:
@@ -33,6 +41,7 @@ def cmd_status(args: argparse.Namespace) -> None:
     gw = find_game_window()
     img = capture_client(gw=gw)
     hud = vision.check_hud_state(img)
+    hud["mount_state"] = nav.detect_mount_state(img, hud)
     mm = vision.analyze_minimap(img)
     priv = check_input_privilege(gw)
     dots = vision.detect_red_dots(img)
@@ -78,9 +87,17 @@ def cmd_key(args: argparse.Namespace) -> None:
             ok = mm.press_key(args.key, hold=args.hold, repeat=args.repeat, interval=args.interval)
             print(json.dumps({"ok": ok, "backend": "mumu", "touch_enhanced": mm.input_available, "key": args.key, "repeat": args.repeat}))
         return
+    keys = [part.strip().lower() for part in args.key.split("+")]
+    if any(key not in ctl.SCANCODES for key in keys):
+        raise ValueError(f"Unknown key combination: {args.key!r}")
+    if len({ctl.SCANCODES[key] for key in keys}) != len(keys):
+        raise ValueError(f"Duplicate key in combination: {args.key!r}")
+    if args.repeat < 1:
+        raise ValueError("repeat must be positive")
     focus_game()
     for i in range(args.repeat):
-        ctl.tap(args.key, hold=args.hold, after=args.interval if i + 1 < args.repeat else 0.05)
+        ctl.hold_keys(keys, args.hold)
+        time.sleep(args.interval if i + 1 < args.repeat else 0.05)
     print(json.dumps({"ok": True, "key": args.key, "repeat": args.repeat}))
 
 
@@ -137,7 +154,7 @@ def cmd_turn(args: argparse.Namespace) -> None:
             ok = mm.turn_camera(args.dx, args.dy, steps=args.steps)
             print(json.dumps({"ok": ok, "backend": "mumu", "dx": args.dx, "dy": args.dy}))
         return
-    actions.turn_camera(args.dx, args.dy, steps=args.steps)
+    actions.turn_camera(args.dx, args.dy, steps=args.steps, step_delay=args.step_delay)
     print(json.dumps({"ok": True, "dx": args.dx, "dy": args.dy}))
 
 
@@ -304,6 +321,7 @@ def cmd_goto_bearing(args: argparse.Namespace) -> None:
         walk_sec=args.sec,
         sprint=not args.no_sprint,
         spam_f=not args.no_spam_f,
+        turn_step_delay=args.turn_delay,
     )
     print(json.dumps(res, ensure_ascii=False, indent=2))
 
@@ -782,11 +800,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--grid-step", type=int, default=160)
     s.set_defaults(func=cmd_snap)
 
-    s = sub.add_parser("key", help="Tap a hardware scan-code key")
+    s = sub.add_parser("key", help="Tap a hardware scan-code key or hold a '+'-joined combination")
     s.add_argument("key")
-    s.add_argument("--hold", type=float, default=0.06)
+    s.add_argument("--hold", type=nonnegative_seconds, default=0.06)
     s.add_argument("--repeat", type=int, default=1)
-    s.add_argument("--interval", type=float, default=0.12)
+    s.add_argument("--interval", type=nonnegative_seconds, default=0.12)
     s.set_defaults(func=cmd_key)
 
     s = sub.add_parser("click", help="Click at 1920x1080 client coordinates")
@@ -825,6 +843,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--dx", type=int, required=True)
     s.add_argument("--dy", type=int, default=0)
     s.add_argument("--steps", type=int, default=12)
+    s.add_argument("--step-delay", type=nonnegative_seconds, default=0.012, help="Delay between relative mouse events in seconds")
     s.set_defaults(func=cmd_turn)
 
     s = sub.add_parser("interact", help="Spam F to loot/open/interact")
@@ -946,19 +965,20 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--sec", type=float, default=2.4)
     s.add_argument("--no-sprint", action="store_true")
     s.add_argument("--no-spam-f", action="store_true", help="Disable F tapping while walking (e.g., walking away from a modal building)")
+    s.add_argument("--turn-delay", type=nonnegative_seconds, default=0.010, help="Delay between camera events during bearing alignment")
     s.set_defaults(func=cmd_goto_bearing)
 
     s = sub.add_parser("fly-bearing", help="3D flight navigation: mount (T), climb (Space), align compass, cruise, and optional safe Ctrl landing")
     s.add_argument("deg", type=float)
-    s.add_argument("--sec", type=float, default=2.4)
-    s.add_argument("--climb", type=float, default=2.5, help="Initial vertical Space climb duration (sec)")
+    s.add_argument("--sec", type=nonnegative_seconds, default=2.4)
+    s.add_argument("--climb", type=nonnegative_seconds, default=2.5, help="Initial climb duration in seconds")
     s.add_argument("--no-boost", action="store_true", help="Cruise without Shift speed boost for short precision hops")
-    s.add_argument("--land", action="store_true", help="Safely descend with Ctrl until ground touchdown and dismount (T)")
+    s.add_argument("--land", action="store_true", help="Request Ctrl descent after cruising and report the landing result")
     s.set_defaults(func=cmd_fly_bearing)
 
-    s = sub.add_parser("land", help="Safely descend from flight with Ctrl until touchdown and dismount (T) with zero fall damage")
-    s.add_argument("--max-sec", type=float, default=6.5)
-    s.add_argument("--hover", action="store_true", help="Descend to ground without dismounting")
+    s = sub.add_parser("land", help="Descend with Ctrl and report when ground contact needs a visual check")
+    s.add_argument("--max-sec", type=nonnegative_seconds, default=6.5)
+    s.add_argument("--hover", action="store_true", help="Accept a settled view as a hover and stay mounted")
     s.set_defaults(func=cmd_land)
 
     s = sub.add_parser("bg-snap", help="Capture game screenshot in background via PrintWindow (PC) or MuMu IPC")

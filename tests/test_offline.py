@@ -39,6 +39,7 @@ def run_tests() -> None:
     assert st_world["in_world_hud"] is True, st_world
     assert st_world["loading"] is False, st_world
     assert st_world["in_combat"] is False, st_world
+    assert nav.detect_mount_state(_load("lake_puz2.png"), st_world) == "on_foot"
 
     # 2. Loading screen detection on AzurPromilia dark-navy night & warm-cream daytime banners
     st_load = vision.check_hud_state(_load("xinya_arrived.png"))

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import time
+from contextlib import ExitStack, contextmanager
 from ctypes import wintypes
 from typing import Iterable, Optional
 
@@ -94,7 +95,10 @@ class INPUT(ctypes.Structure):
 
 def _send_input(*inputs: INPUT) -> int:
     arr = (INPUT * len(inputs))(*inputs)
-    return user32.SendInput(len(inputs), ctypes.byref(arr), ctypes.sizeof(INPUT))
+    sent = user32.SendInput(len(inputs), ctypes.byref(arr), ctypes.sizeof(INPUT))
+    if sent != len(inputs):
+        raise OSError(f"Windows accepted {sent}/{len(inputs)} input events. Check the game window and its privilege level.")
+    return sent
 
 
 def _key_event(key: str, up: bool = False) -> None:
@@ -121,22 +125,23 @@ def key_up(key: str) -> None:
 
 
 def tap(key: str, hold: float = 0.06, after: float = 0.04) -> None:
-    key_down(key)
-    time.sleep(hold)
-    key_up(key)
+    hold_keys([key], hold)
     if after > 0:
         time.sleep(after)
 
 
-def hold_keys(keys: Iterable[str], duration: float) -> None:
-    keys_list = list(keys)
-    try:
-        for k in keys_list:
+@contextmanager
+def pressed_keys(keys: Iterable[str]):
+    with ExitStack() as release:
+        for k in keys:
             key_down(k)
+            release.callback(key_up, k)
+        yield
+
+
+def hold_keys(keys: Iterable[str], duration: float) -> None:
+    with pressed_keys(keys):
         time.sleep(max(0.0, duration))
-    finally:
-        for k in reversed(keys_list):
-            key_up(k)
 
 
 def release_movement_keys() -> None:
@@ -185,8 +190,10 @@ def mouse_btn(button: str = "left", down: bool = True) -> None:
 def mouse_click_here(button: str = "left", clicks: int = 1, hold: float = 0.05, interval: float = 0.08) -> None:
     for i in range(clicks):
         mouse_btn(button, True)
-        time.sleep(hold)
-        mouse_btn(button, False)
+        try:
+            time.sleep(hold)
+        finally:
+            mouse_btn(button, False)
         if i + 1 < clicks:
             time.sleep(interval)
 

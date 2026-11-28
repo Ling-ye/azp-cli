@@ -196,13 +196,11 @@ def solve_mount_race(
     next_dash = t0 + 1.2
     next_hud_chk = t0 + 2.5
 
-    with FastROIGrabber(l + x1, t + y1, x2 - x1, y2 - y1) as grabber:
-        ctl.key_down("w")
+    with FastROIGrabber(l + x1, t + y1, x2 - x1, y2 - y1) as grabber, ctl.pressed_keys(["w"]):
         if sprint:
             time.sleep(0.04)
             ctl.tap("shift", hold=0.05, after=0.02)
-            ctl.key_down("shift")
-        try:
+        with ctl.pressed_keys(["shift"] if sprint else []):
             while time.time() - t0 < max_sec:
                 now = time.time()
                 rgb = grabber.grab_rgb()
@@ -236,10 +234,6 @@ def solve_mount_race(
                     next_hud_chk = now + 1.8
 
                 time.sleep(0.032)
-        finally:
-            if sprint:
-                ctl.key_up("shift")
-            ctl.key_up("w")
             ctl.release_movement_keys()
 
     elapsed = round(time.time() - t0, 2)

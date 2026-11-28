@@ -5,6 +5,7 @@ import json
 import os
 import random
 import time
+from contextlib import ExitStack
 from typing import Dict, List, Optional
 
 from . import input_ctl as ctl
@@ -33,13 +34,12 @@ def walk(
     if not keys:
         keys = ["w"]
     completed = True
-    try:
-        for k in keys:
-            ctl.key_down(k)
+    with ExitStack() as held:
+        held.enter_context(ctl.pressed_keys(keys))
         if sprint:
             time.sleep(0.05)
             ctl.tap("shift", hold=0.06, after=0.02)
-            ctl.key_down("shift")
+            held.enter_context(ctl.pressed_keys(["shift"]))
 
         t_end = time.time() + max(0.05, duration)
         next_f = time.time() + 0.15
@@ -56,11 +56,6 @@ def walk(
                 ctl.tap("space", hold=0.06, after=0.0)
                 next_jump = now + 0.9
             time.sleep(0.03)
-    finally:
-        if sprint:
-            ctl.key_up("shift")
-        for k in reversed(keys):
-            ctl.key_up(k)
     return completed
 
 
@@ -93,10 +88,7 @@ def kibo_puzzle(element: str, wait_after: float = 2.8) -> Dict[str, object]:
     if key not in KIBO_WHEEL_SLOTS:
         raise ValueError(f"Unknown element {element!r}. Valid: {list(KIBO_WHEEL_SLOTS)}")
     gw = ensure_focus()
-    ctl.key_down("q")
-    time.sleep(0.85)
-    ctl.key_up("q")
-    time.sleep(0.45)
+    ctl.tap("q", hold=0.85, after=0.45)
     x, y = KIBO_WHEEL_SLOTS[key]
     ctl.mouse_click_client(x, y, hold=0.08, gw=gw)
     time.sleep(wait_after)
@@ -123,10 +115,7 @@ def select_mount(mount_name: str) -> Dict[str, object]:
     if key not in MOUNT_WHEEL_SLOTS:
         raise ValueError(f"Unknown mount {mount_name!r}. Valid: {list(MOUNT_WHEEL_SLOTS)}")
     gw = ensure_focus()
-    ctl.key_down("t")
-    time.sleep(0.85)
-    ctl.key_up("t")
-    time.sleep(0.35)
+    ctl.tap("t", hold=0.85, after=0.35)
     x, y = MOUNT_WHEEL_SLOTS[key]
     ctl.mouse_click_client(x, y, hold=0.08, gw=gw)
     time.sleep(0.95)

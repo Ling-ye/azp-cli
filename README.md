@@ -10,7 +10,7 @@
 - [azp/input_ctl.py](azp/input_ctl.py)：基于 `SendInput` 硬件扫描码（`KEYEVENTF_SCANCODE`）的键鼠控制器、3D 相对视角旋转、地图拖拽与滚轮缩放
 - [azp/gamepad.py](azp/gamepad.py)：基于本机 `ViGEmBus` / `ViGEmClient.dll` 的虚拟 Xbox 360 手柄驱动
 - [azp/vision.py](azp/vision.py)：1920×1080 校准的大世界 HUD（含 `Q` 技能槽 / 高空飞行 `G` 卡槽兜底、字幕防遮挡且带上限防高亮地面误触的飞行态检测 `is_flying`，以及非战斗血条绯红扣血检测 `hazard_vignette`） / 夜间蓝黑与日间浅白加载屏 / `[F]` 交互条 / 奇波解谜发光与 `[Q]` 提示徽标 / 确认弹窗 / 战斗血条 / 顶部红点 / 小地图 POI / 截图 UID 打码（`mask_uid_image`）
-- [azp/nav.py](azp/nav.py)：小地图 POI 连通域聚类、玩家朝向角度估计（PCA 窄尖端宽窄比 + 180° 翻转护栏）、地面按罗盘方位导航（`goto-bearing`）、**3D 自由飞行导航（`fly-bearing`，校准 `5.8/5.5 px/deg` 飞行偏航闭环 + `W+Space` 斜爬坡 + 永不按 `S` + 毒雾扣血熔断）与零坠伤安全降落（`land`）**、**闭环小地图 POI 自动清扫（`hunt-pois`，遇崖切飞行、自动解谜/建设施/跳过已建建筑/清怪拾取/人工让权）**，以及奇波解谜全属性自动轮询求解（`solve-puzzle`）
+- [azp/nav.py](azp/nav.py)：小地图 POI 连通域聚类、玩家朝向角度估计（PCA 窄尖端宽窄比 + 180° 翻转护栏）、地面按罗盘方位导航（`goto-bearing`）、**3D 自由飞行导航（`fly-bearing`，校准 `5.8/5.5 px/deg` 飞行偏航闭环 + `W+Space` 斜爬坡 + 永不按 `S` + 毒雾扣血熔断）与限时下降与落地状态检查（`land`）**、**闭环小地图 POI 自动清扫（`hunt-pois`，遇崖切飞行、自动解谜/建设施/跳过已建建筑/清怪拾取/人工让权）**，以及奇波解谜全属性自动轮询求解（`solve-puzzle`）
 - [azp/navmesh.py](azp/navmesh.py)：纯视觉 **2.5D 大地图代价网格 + 8 邻域 A\* 寻路 + 在线障碍/通道记忆 + 3D 传送/跳跃有向边 + 小地图地形定位**（`nav-bake` / `nav-plan` / `nav-obstacle` / `nav-localize` / `nav-goto`，支持 `ground` / `fly` 双层模式）
 - [azp/ocr_tpl.py](azp/ocr_tpl.py)：**模板匹配（OpenCV `TM_CCOEFF_NORMED` + `templates/` 图标库）+ RapidOCR（ONNX）** 语义感知与异常自动恢复（`ocr` / `read-f` / `hud-markers` / `map-pois` / `check-anomaly` / `recover`，覆盖大地图 POI 提取、3D 悬浮距离标解析、`[F]` 文本分类含未建 `facility` vs 已建 `built_facility` 如 `元素祭坛`/`采集小屋`/`伐木场`/`星辉矿场`、死亡复苏 / 教学弹窗 / 维修材料 `0/10` 校验）
 - [azp/detector.py](azp/detector.py)：**可选轻量 ONNX YOLO（YOLOv8/YOLO11）3D 目标检测插件 + 混合 CV 降级 + 数据集冷启动/预标注管线**（`yolo-detect` / `yolo-bench` / `yolo-init-dataset` / `yolo-prelabel`，零 PyTorch 运行时，未放权重时自动降级模板 + 抗蓝水晶山/发光种子 CV）
@@ -50,8 +50,12 @@ python azp.py mount --select wolf                           # 切换指定奇波
 python azp.py home-harvest                                  # 进家园一键收取尘石/矿/木/结晶并自动返回大世界
 python azp.py exit-home                                     # 退出星临者的家园 (H -> 确认 -> 等待大世界 HUD)
 python azp.py goto-bearing 273.3 --sec 3.0                  # 对齐罗盘方位并冲刺拾取
-python azp.py fly-bearing 85 --sec 4.0 --climb 3.5 --land   # 3D 自由飞行导航（W+Space 越崖 + 3 轮飞行偏航对齐 + 毒雾熔断 + Ctrl 零坠伤迫降）
-python azp.py land                                          # 从高空安全按 Ctrl 降落至触地后再按 T 下坐骑（零坠伤）
+python azp.py key w+space --hold 0.5                      # PC 同时按住组合键，结束后释放各键
+python azp.py turn --dx 300 --steps 20 --step-delay 0.05   # 增大事件间隔，适配较慢的镜头响应
+python azp.py goto-bearing 273 --sec 2 --no-sprint --no-spam-f --turn-delay 0.05
+python azp.py fly-bearing 85 --sec 4.0 --climb 3.5 --land   # 3D 自由飞行导航（W+Space 越崖 + 3 轮飞行偏航对齐 + 毒雾熔断 + Ctrl 限时下降）
+python azp.py land                                          # 分段按 Ctrl 下降。返回 check_ground_contact 时，看清坐骑已接触地面后再用 mount 下坐骑
+python azp.py status                                        # PC 的 hud.mount_state 为 flying、on_foot 或 unknown
 python azp.py hunt-pois --steps 12 --idle-sec 15            # 闭环小地图 POI 自动清扫（遇崖切飞行、自动解谜/建设施/战斗拾取，动键鼠 ~30ms 让权）
 python azp.py nav-goto --name wolf_central --goal 1386 241 --mount  # 2.5D A* 寻路导航（支持 --mount 或 --mode fly）
 python azp.py world-map sprout_valley                       # 切换世界地图至新芽山谷 / charlulu
