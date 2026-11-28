@@ -134,9 +134,11 @@ def cmd_key(args: argparse.Namespace) -> None:
             print(json.dumps({"ok": ok, "backend": "mumu", "touch_enhanced": mm.input_available, "key": args.key, "repeat": args.repeat}))
         return
     keys = [part.strip().lower() for part in args.key.split("+")]
-    if any(key not in ctl.SCANCODES for key in keys):
-        raise ValueError(f"Unknown key combination: {args.key!r}")
-    if len({ctl.SCANCODES[key] for key in keys}) != len(keys):
+    try:
+        codes = [cloud.resolve_vk(key) if _is_cloud(args) else ctl.SCANCODES[key] for key in keys]
+    except (KeyError, ValueError) as exc:
+        raise ValueError(f"Unknown key combination: {args.key!r}") from exc
+    if len(set(codes)) != len(keys):
         raise ValueError(f"Duplicate key in combination: {args.key!r}")
     if args.repeat < 1:
         raise ValueError("repeat must be positive")
@@ -297,6 +299,19 @@ def cmd_turn(args: argparse.Namespace) -> None:
 def cmd_interact(args: argparse.Namespace) -> None:
     actions.interact_spam(taps=args.taps, interval=args.interval)
     print(json.dumps({"ok": True, "taps": args.taps}))
+
+
+def cmd_kibo_wheel(args: argparse.Namespace) -> None:
+    from azp.kibo_wheel import inspect_wheel
+
+    if args.frame:
+        with Image.open(args.frame) as img:
+            result = inspect_wheel(img)
+    else:
+        if not _is_cloud(args):
+            raise SystemExit("Use --backend cloud for a live wheel frame, or supply --frame.")
+        result = inspect_wheel(capture_client(gw=find_game_window()))
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 def cmd_kibo_puzzle(args: argparse.Namespace) -> None:
@@ -1183,6 +1198,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--taps", type=int, default=5)
     s.add_argument("--interval", type=float, default=0.18)
     s.set_defaults(func=cmd_interact)
+
+    s = sub.add_parser("kibo-wheel", help="Read the custom wheel from a screenshot or the currently open CloudShell wheel")
+    s.add_argument("--frame", help="Optional saved image (no game input)")
+    s.set_defaults(func=cmd_kibo_wheel)
 
     s = sub.add_parser("kibo-puzzle", help="Open Kibo wheel (hold Q) and cast element puzzle skill")
     s.add_argument("element", choices=list(actions.KIBO_WHEEL_SLOTS.keys()))

@@ -131,16 +131,25 @@ def solve_puzzle_auto(
     (``in_world_hud == False``), presses Esc to dismiss the wheel and continues trying
     instead of falsely treating the cleared HUD as solved.
     """
+    from . import cloud
+
+    using_cloud = cloud.get_active_cloud_backend() is not None
     gw = focus_game()
     tried: List[str] = []
     skipped_empty: List[str] = []
     solved_by: Optional[str] = None
 
     for el in elements:
-        actions.kibo_puzzle(el, wait_after=wait_after)
+        cast = actions.kibo_puzzle(el, wait_after=wait_after)
+        if not cast["ok"]:
+            return {"ok": False, "solved_by": None, "tried": tried,
+                    "skipped_empty": skipped_empty, "blocked": cast["reason"]}
         tried.append(el)
         img = capture_client(gw=gw)
         hud = vision.check_hud_state(img)
+        if using_cloud and not hud["in_world_hud"]:
+            return {"ok": False, "solved_by": None, "tried": tried,
+                    "skipped_empty": skipped_empty, "blocked": "world_hud_not_restored"}
         if not hud["in_world_hud"] and not hud["loading"]:
             # Clicked an empty slot on the wheel; close wheel and keep trying
             ctl.tap("esc", hold=0.06, after=0.35)
@@ -155,7 +164,8 @@ def solve_puzzle_auto(
                 break
 
     # Loot any spawned rewards/drops
-    actions.interact_spam(taps=4, interval=0.2)
+    if not using_cloud:
+        actions.interact_spam(taps=4, interval=0.2)
     return {"ok": solved_by is not None, "solved_by": solved_by, "tried": tried, "skipped_empty": skipped_empty}
 
 
@@ -472,7 +482,7 @@ def hunt_pois(
     """
     import os
 
-    from . import coop, ocr_tpl
+    from . import cloud, coop, ocr_tpl
 
     if snap_dir:
         os.makedirs(snap_dir, exist_ok=True)
@@ -563,10 +573,18 @@ def hunt_pois(
                     puz_res = solve_puzzle_auto(elements=("fire", "grass", "light", "water", "earth", "ice", "thunder"))
                     solved = bool(puz_res.get("ok"))
                 else:
-                    puz_res = {"ok": True, "solved_by": "quick_q"}
-                    solved = True
-                actions.interact_spam(taps=6, interval=0.18)
-                actions.dismiss_reward(clicks=2)
+                    using_cloud = cloud.get_active_cloud_backend() is not None
+                    solved = not using_cloud or bool(hud_q["in_world_hud"] and not hud_q["loading"])
+                    puz_res = {"ok": solved, "solved_by": "quick_q" if solved else None}
+                if cloud.get_active_cloud_backend() is None:
+                    actions.interact_spam(taps=6, interval=0.18)
+                    actions.dismiss_reward(clicks=2)
+                elif puz_res.get("blocked") or not solved:
+                    entry["action"] = "solve_puzzle"
+                    entry["result"] = puz_res
+                    log.append(entry)
+                    stop_reason = "puzzle_not_verified"
+                    break
                 if solved:
                     stats["puzzles_solved"] += 1
                 entry["action"] = "solve_puzzle"

@@ -9,7 +9,7 @@ from contextlib import ExitStack
 from typing import Dict, List, Optional
 
 from . import input_ctl as ctl
-from . import vision
+from . import cloud, kibo_wheel, vision
 from .win import GameWindow, capture_client, find_game_window, focus_game
 
 
@@ -88,6 +88,30 @@ def kibo_puzzle(element: str, wait_after: float = 2.8) -> Dict[str, object]:
     if key not in KIBO_WHEEL_SLOTS:
         raise ValueError(f"Unknown element {element!r}. Valid: {list(KIBO_WHEEL_SLOTS)}")
     gw = ensure_focus()
+    backend = cloud.get_active_cloud_backend()
+    if backend is not None:
+        frame = capture_client(gw=gw)
+        wheel = kibo_wheel.inspect_wheel(frame)
+        if not wheel["ok"]:
+            hud = vision.check_hud_state(frame)
+            if not (hud["in_world_hud"] and hud["near_kibo_puzzle"]):
+                return {"ok": False, "element": key, "reason": "not_on_kibo_puzzle"}
+            if not backend.key_press("q", hold=0.85, after=0.45, gw=gw):
+                return {"ok": False, "element": key, "reason": "wheel_input_not_sent"}
+            wheel = kibo_wheel.inspect_wheel(capture_client(gw=gw))
+        if not wheel["ok"]:
+            return {"ok": False, "element": key, "reason": wheel["reason"]}
+        slot = wheel["elements"].get(key)
+        if slot is None:
+            return {"ok": False, "element": key, "reason": "element_badge_not_confirmed"}
+        confirm = kibo_wheel.inspect_wheel(capture_client(gw=gw))
+        if not confirm["ok"] or confirm["elements"].get(key) != slot:
+            return {"ok": False, "element": key, "reason": "wheel_changed_before_click"}
+        if not backend.click(*slot, hold=0.08, gw=gw):
+            return {"ok": False, "element": key, "reason": "wheel_click_not_sent"}
+        time.sleep(wait_after)
+        return {"ok": True, "element": key, "slot": list(slot), "profile": wheel["profile"]}
+
     ctl.tap("q", hold=0.85, after=0.45)
     x, y = KIBO_WHEEL_SLOTS[key]
     ctl.mouse_click_client(x, y, hold=0.08, gw=gw)

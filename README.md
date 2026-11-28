@@ -23,6 +23,10 @@
 - [tests/test_offline.py](tests/test_offline.py)：基于实机（UID 已打码）截图的离线视觉、导航、家园/弹窗、UID 打码及 MuMu 索引/版本/键码回归测试
 - [tests/test_cloud.py](tests/test_cloud.py)：CloudShell URL 预设、CLI 参数构造、VK/扩展键 `lParam`、`WM_CHAR` UTF-16 代理对、`MK_XBUTTON2` 3D 相对视角分步钳位、`1920×1080 -> 1280×720` 坐标缩放及 `--backend cloud` 全链路离线单元测试
 
+### CloudShell 自定义奇波轮盘
+
+本 fork 的云端解谜按实机轮盘布局校验徽标。当前布局：火在上、地在右上、草在左、冰在中央、水在右、光在右下、雷在底部（与暗徽标共用一张卡）。`kibo-wheel` 只识别已打开的轮盘；`kibo-puzzle` 在解谜提示出现时可以自行打开。点击前会连取画面复核目标卡；不匹配时停止，不回退到默认坐标。PC 原有轮盘行为保留。若重排轮盘，请先检查识别结果，再校准配置。
+
 ## 前置权限与环境说明
 
 - **PC 客户端**：`AzurPromilia.exe` 以管理员权限运行；请确保在**管理员权限终端**下运行，可通过 `python azp.py status` 确认 `privilege.can_send_input == true`。
@@ -87,6 +91,9 @@ python azp.py world-map sprout_valley                       # 切换世界地图
 python azp.py teleport 890 610                              # 打开地图→点击锚点→点击传送→等待加载完成
 
 # 4. 解谜、捕获、战斗与小游戏
+python azp.py --backend cloud kibo-wheel                    # read the currently open custom wheel, with no input
+python azp.py kibo-wheel --frame snaps/wheel.png             # read an existing screenshot offline
+python azp.py --backend cloud kibo-puzzle thunder             # confirm the customized wheel and bottom-center lightning card
 python azp.py kibo-puzzle light                             # 释放指定属性奇波解谜
 python azp.py solve-puzzle                                  # 自动轮询奇波轮盘属性直至解谜成功
 python azp.py capture --throws 1                            # 星结捕获奇波 (G + LMB)
