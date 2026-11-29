@@ -27,6 +27,23 @@
 
 本 fork 的云端解谜按实机轮盘布局校验徽标。当前布局：火在上、地在右上、草在左、冰在中央、水在右、光在右下、雷在底部（与暗徽标共用一张卡）。`kibo-wheel` 只识别已打开的轮盘；`kibo-puzzle` 在解谜提示出现时可以自行打开。点击前会连取画面复核目标卡；不匹配时停止，不回退到默认坐标。PC 原有轮盘行为保留。若重排轮盘，请先检查识别结果，再校准配置。
 
+仅做奇波解谜时，先记录当前区域的「奇波解谜」计数，确认现场目标与元素，再使用已校验的技能。云端 `kibo-puzzle` 返回的 `cast_dispatched: true` 只表示输入已发送，不是解谜完成。以现场机关变化和同一区域奇波解谜计数 +1 验收；若现场无变化，不自动轮试其他技能或拾取无关宝箱。 本 CloudShell 自定义轮盘的风属性是左上带橙色旋涡及黄色副徽标的卡位，可用 `kibo-puzzle wind`；双徽标齐全才识别，原生 PC 不使用这套坐标。 暗与雷共用底部卡位，`kibo-puzzle dark` 同样必须检测到两枚徽标，不为缺失徽标回退。
+
+### CloudShell 乌咪定点复核
+
+只找乌咪时，用已启动的 CloudShell 核对窗口身份和新鲜画面，按公开实录匹配真实藏身地标；不要启动会处理其他 POI 的通用流程。Windows MCP 可用于监督窗口和画面，但锁屏时不使用桌面前台输入。每次记录同区域乌咪计数和独立截图，只在看到实际发现反馈且计数恰好加 1 时计为新增。
+
+```powershell
+python azp.py wumi-receipt --site W12 --observation discovery --before-region 狼嚎平原 --after-region 狼嚎平原 --before-count 3/11 --after-count 4/11 --before-frame before.png --after-frame after.png
+```
+
+这个离线命令只核验人工复核后的输入与计数关系，不识别图片内容、不连接游戏。总探索度的整数百分比不用于判定，例如实机狼嚎平原乌米从 10/11 到 11/11 时，总探索度仍是 70%。确认了藏身处但现场为空时用 `empty-site`，计数不变时只出具空点记录，不判定历史领取；证据缺失、重复或不一致则为 `unverified`。见 [实机操作与报告规范](.agents/skills/azur-promilia-play/SKILL.md#cloudshell--windows-mcp-supervised-wumi-only-exploration)。
+
+已知攻略画面和游戏截图使用相同的正北朝上地图时，可先离线配准候选点。OpenCV（需 SIFT）是可选依赖。输出是目标 PNG 的像素坐标，只供核对地标，不会操作游戏，也不能直接当作点击坐标。
+
+```powershell
+python azp.py map-register --source guide.png --target live-map.png --point 350 501 --source-crop 165 174 926 660
+```
 ## 前置权限与环境说明
 
 - **PC 客户端**：`AzurPromilia.exe` 以管理员权限运行；请确保在**管理员权限终端**下运行，可通过 `python azp.py status` 确认 `privilege.can_send_input == true`。

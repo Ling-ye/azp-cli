@@ -148,6 +148,29 @@ def detect_kibo_puzzle_hint(img: Image.Image) -> bool:
     return qcap_white > 0.30 and q_glow > 0.14
 
 
+# Flight moves the puzzle button to the far-right position that R occupies on foot.
+# A yellow radial ring alone is not enough against scenery or map highlights.
+_KIBO_FLY_Y, _KIBO_FLY_X = np.ogrid[-48:49, -48:49]
+_KIBO_FLY_R2 = _KIBO_FLY_X**2 + _KIBO_FLY_Y**2
+_KIBO_FLY_ANGLE = (np.arctan2(_KIBO_FLY_Y, _KIBO_FLY_X) + np.pi) * (4 / np.pi)
+_KIBO_FLY_ANNULUS = (_KIBO_FLY_R2 >= 33**2) & (_KIBO_FLY_R2 <= 46**2)
+_KIBO_FLY_SECTORS = tuple(
+    _KIBO_FLY_ANNULUS & (_KIBO_FLY_ANGLE >= i) & (_KIBO_FLY_ANGLE < i + 1)
+    for i in range(8)
+)
+_KIBO_FLY_CORE = _KIBO_FLY_R2 <= 25**2
+
+
+def _flight_kibo_hint(normalized_rgb: np.ndarray) -> bool:
+    # Logical center (1839, 986) at 1920x1080, as observed in CloudShell flight.
+    r, g, b = normalized_rgb[938:1035, 1791:1888].astype(np.int16).transpose(2, 0, 1)
+    cyan = (b > 150) & (g - r > 18) & (b - r > 35)
+    if float(cyan[_KIBO_FLY_CORE].mean()) < .12:
+        return False
+    gold = (r > 205) & (g > 210) & (b > 85) & (r - b > 32) & (g - b > 26)
+    return sum(float(gold[sector].mean()) >= .12 for sector in _KIBO_FLY_SECTORS) >= 6
+
+
 def check_hud_state(img: Image.Image) -> Dict[str, object]:
     """Comprehensive HUD & state detection calibrated for 1920x1080 AzurPromilia."""
     arr = _norm_arr(img)
@@ -200,9 +223,6 @@ def check_hud_state(img: Image.Image) -> Dict[str, object]:
     in_world_hud = (not loading) and hp_bar_valid and open_world_controls
     confirm_dialog = (not loading) and (not in_world_hud) and is_confirm_dialog(img)
 
-    # 6. Kibo puzzle glow on Q (gated on open-world HUD so bright gold icons on menus never false-trigger)
-    near_kibo_puzzle = in_world_hud and detect_kibo_puzzle_hint(img)
-
     # 7. Active flight state: right-hand [Ctrl] (降低高度) keycap pill (0.347 flying vs 0.000 ground/wolf)
     # OR bounded bottom-right "Space" + "Shift" circle-button captions (y=1030..1054: 0.070-0.091 / 0.056-0.080 flying
     # vs 0.017-0.025 "E"/"R" on ground, upper-bounded <=0.145/0.135 so bright sunlit grass/snow never false-triggers),
@@ -224,6 +244,10 @@ def check_hud_state(img: Image.Image) -> Dict[str, object]:
         ((hp_i16[:, :, 0] > 165) & (hp_i16[:, :, 1] < 95) & (hp_i16[:, :, 2] < 95) & ((hp_i16[:, :, 0] - hp_i16[:, :, 1]) > 85)).mean()
     )
     hazard_vignette = in_world_hud and (not in_combat) and (hp_red > 0.04)
+
+    near_kibo_puzzle = in_world_hud and (
+        _flight_kibo_hint(arr) if is_flying else detect_kibo_puzzle_hint(img)
+    )
 
     return {
         "in_world_hud": in_world_hud,

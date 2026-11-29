@@ -82,23 +82,41 @@ KIBO_WHEEL_SLOTS: Dict[str, tuple[int, int]] = {
 }
 
 
+KIBO_PUZZLE_ELEMENTS = (*KIBO_WHEEL_SLOTS, "wind", "dark")
+
 def kibo_puzzle(element: str, wait_after: float = 2.8) -> Dict[str, object]:
     """Open the Kibo puzzle wheel (hold Q) and click the requested element skill."""
     key = element.lower().strip()
-    if key not in KIBO_WHEEL_SLOTS:
-        raise ValueError(f"Unknown element {element!r}. Valid: {list(KIBO_WHEEL_SLOTS)}")
-    gw = ensure_focus()
+    if key not in KIBO_PUZZLE_ELEMENTS:
+        raise ValueError(f"Unknown element {element!r}. Valid: {list(KIBO_PUZZLE_ELEMENTS)}")
     backend = cloud.get_active_cloud_backend()
+    if backend is None and key not in KIBO_WHEEL_SLOTS:
+        return {"ok": False, "element": key, "reason": "element_not_calibrated_for_pc"}
+    gw = ensure_focus()
     if backend is not None:
         frame = capture_client(gw=gw)
         wheel = kibo_wheel.inspect_wheel(frame)
         if not wheel["ok"]:
             hud = vision.check_hud_state(frame)
-            if not (hud["in_world_hud"] and hud["near_kibo_puzzle"]):
+            if hud["in_world_hud"] and not hud["near_kibo_puzzle"]:
+                # The gold hint pulses; retry the observation, never the key.
+                time.sleep(0.22)
+                frame = capture_client(gw=gw)
+                wheel = kibo_wheel.inspect_wheel(frame)
+                hud = vision.check_hud_state(frame)
+            if not wheel["ok"] and not (hud["in_world_hud"] and hud["near_kibo_puzzle"]):
                 return {"ok": False, "element": key, "reason": "not_on_kibo_puzzle"}
-            if not backend.key_press("q", hold=0.85, after=0.45, gw=gw):
+            if not wheel["ok"] and not backend.key_press("q", hold=0.85, after=0.45, gw=gw):
                 return {"ok": False, "element": key, "reason": "wheel_input_not_sent"}
-            wheel = kibo_wheel.inspect_wheel(capture_client(gw=gw))
+            # Cloud decoding can lag after key-up. Read a few fresh frames, but
+            # never send a second Q or click while the wheel remains unconfirmed.
+            if not wheel["ok"]:
+                for attempt in range(4):
+                    if attempt:
+                        time.sleep(0.3)
+                    wheel = kibo_wheel.inspect_wheel(capture_client(gw=gw))
+                    if wheel["ok"]:
+                        break
         if not wheel["ok"]:
             return {"ok": False, "element": key, "reason": wheel["reason"]}
         slot = wheel["elements"].get(key)
@@ -110,7 +128,8 @@ def kibo_puzzle(element: str, wait_after: float = 2.8) -> Dict[str, object]:
         if not backend.click(*slot, hold=0.08, gw=gw):
             return {"ok": False, "element": key, "reason": "wheel_click_not_sent"}
         time.sleep(wait_after)
-        return {"ok": True, "element": key, "slot": list(slot), "profile": wheel["profile"]}
+        return {"ok": True, "element": key, "slot": list(slot), "profile": wheel["profile"],
+                "cast_dispatched": True, "puzzle_verified": False}
 
     ctl.tap("q", hold=0.85, after=0.45)
     x, y = KIBO_WHEEL_SLOTS[key]

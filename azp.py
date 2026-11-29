@@ -1204,7 +1204,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_kibo_wheel)
 
     s = sub.add_parser("kibo-puzzle", help="Open Kibo wheel (hold Q) and cast element puzzle skill")
-    s.add_argument("element", choices=list(actions.KIBO_WHEEL_SLOTS.keys()))
+    s.add_argument("element", choices=actions.KIBO_PUZZLE_ELEMENTS)
     s.add_argument("--wait", type=float, default=2.8)
     s.set_defaults(func=cmd_kibo_puzzle)
 
@@ -1549,6 +1549,23 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--min-score", type=float, default=0.76)
     s.set_defaults(func=cmd_yolo_prelabel)
 
+    s = sub.add_parser("map-register", help="Offline north-up map alignment; no game or pointer input")
+    s.add_argument("--source", required=True, help="Reference PNG")
+    s.add_argument("--target", required=True, help="Destination PNG")
+    s.add_argument("--point", required=True, nargs=2, type=float, metavar=("X", "Y"), help="Absolute reference PNG coordinates")
+    s.add_argument("--source-crop", nargs=4, type=int, metavar=("L", "T", "R", "B"))
+    s.add_argument("--target-crop", nargs=4, type=int, metavar=("L", "T", "R", "B"))
+    s.set_defaults(func=cmd_map_register)
+    s = sub.add_parser("wumi-receipt", help="Offline verification for one visually reviewed Wumi visit")
+    s.add_argument("--site", required=True, help="Stable route ID, not a live map position")
+    s.add_argument("--observation", required=True, choices=["discovery", "empty-site", "unverified"])
+    s.add_argument("--before-region")
+    s.add_argument("--after-region")
+    s.add_argument("--before-count", help="Reviewed Wumi found/total before the visit")
+    s.add_argument("--after-count", help="Reviewed Wumi found/total after the visit")
+    s.add_argument("--before-frame", help="Distinct pre-visit exploration panel PNG")
+    s.add_argument("--after-frame", help="Distinct post-visit exploration panel PNG")
+    s.set_defaults(func=cmd_wumi_receipt)
     s = sub.add_parser("hunt-pois", help="Autonomous closed-loop minimap POI hunter (approach, flight climb, puzzle, facility, combat)")
     s.add_argument("--steps", type=int, default=12)
     s.add_argument("--max-dist", type=float, default=72.0)
@@ -1598,6 +1615,22 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def cmd_map_register(args: argparse.Namespace) -> None:
+    from azp.map_register import register
+
+    report = register(args.source, args.target, tuple(args.point),
+                      source_crop=args.source_crop, target_crop=args.target_crop)
+    print(json.dumps(report, ensure_ascii=False))
+
+def cmd_wumi_receipt(args: argparse.Namespace) -> None:
+    from azp.wumi import receipt
+
+    report = receipt(site=args.site, observation=args.observation,
+                     before_region=args.before_region, after_region=args.after_region,
+                     before_count=args.before_count, after_count=args.after_count,
+                     before_frame=args.before_frame, after_frame=args.after_frame)
+    print(json.dumps(report, ensure_ascii=False))
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         try:
@@ -1606,7 +1639,7 @@ def main() -> None:
             pass
     parser = build_parser()
     args = parser.parse_args()
-    if _is_cloud(args) and args.cmd != "cloud":
+    if _is_cloud(args) and args.cmd not in {"cloud", "wumi-receipt", "map-register"}:
         cloud.set_active_cloud_backend(_open_cloud(args))
         try:
             args.func(args)

@@ -18,6 +18,10 @@ _BADGES = {
     "thunder": ((650, 473), (140, 157, 241), (640, 443)),
 }
 _DARK_BADGE = ((628, 473), (153, 128, 198))
+# Wind is on the top-left card, paired with a light badge in this profile.
+_WIND_BADGE = ((527, 310), (236, 159, 91))
+_WIND_LIGHT_BADGE = ((550, 310), (220, 204, 112))
+_WIND_CARD = (538, 292)
 
 
 def _badge_present(pixels: np.ndarray, xy: tuple[int, int], color: tuple[int, int, int]) -> bool:
@@ -53,4 +57,9 @@ def inspect_wheel(frame: Image.Image) -> dict:
     # Check the overall arrangement in addition to the requested badge.
     if len(found) < 5:
         return {"ok": False, "reason": "unrecognized_wheel_layout", "elements": {}}
+    if "thunder" in found:
+        # One card with a verified dark and thunder pair. This is not a separate slot.
+        found["dark"] = found["thunder"]
+    if _badge_present(pixels, *_WIND_BADGE) and _badge_present(pixels, *_WIND_LIGHT_BADGE):
+        found["wind"] = tuple(round(v * 1.5) for v in _WIND_CARD)
     return {"ok": True, "profile": "custom_cloud", "elements": found}
