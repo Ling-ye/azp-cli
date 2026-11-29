@@ -1,27 +1,59 @@
-# AZP — 蓝色星原：旅谣 大世界探索与自动化 CLI（PC / MuMu / 内置云游戏 CloudShell）
+# AZP — 蓝色星原：旅谣 大世界探索与自动化 CLI（PC / 内置云游戏 CloudShell）
 
-针对 1920×1080 窗口化 PC 客户端（`AzurPromilia.exe`）、**内置原生 WebView2 云游戏容器（`azp-cloud.exe`，免下载完整客户端、纯后台零抢占前台）** 及 **MuMu 模拟器 12 / NX（v5/v6）** 实测沉淀的可复用 Python CLI 与脚本库（纯标准库 + `pywin32` / `PIL` / `numpy` / `scipy` + 轻量 `opencv` / `onnxruntime` / `rapidocr-onnxruntime`，内置 100Hz Win32 `BitBlt` 视觉追踪、`PrintWindow` 后台截屏、`PostMessageW -> WebView2 CDP` 后台键鼠与 3D 相对视角驱动、`WH_KEYBOARD_LL`/`WH_MOUSE_LL` 物理输入让权监测、`ViGEmBus` 虚拟 Xbox 手柄驱动、**3D 自由飞行与安全迫降（`fly-bearing` / `land`）+ 闭环 POI 自动清扫（`hunt-pois`）**、**2.5D 大地图代价网格 + A\* 寻路 + 在线障碍记忆**、**模板匹配 + RapidOCR 语义感知与异常复苏**、**可选零 PyTorch ONNX YOLO 3D 目标检测插件**，以及参考 MAA / maa-cli 实现的 **MuMu `external_renderer_ipc.dll` 截图增强 + 触控增强**）。
+针对 1920×1080 窗口化 PC 客户端（`AzurPromilia.exe`）与 **内置原生 WebView2 云游戏容器（`azp-cloud.exe`，免下载完整客户端、纯后台零抢占前台）** 实测沉淀的可复用 Python CLI 与脚本库（纯标准库 + `pywin32` / `PIL` / `numpy` / `scipy` + 轻量 `opencv` / `onnxruntime` / `rapidocr-onnxruntime`，内置 100Hz Win32 `BitBlt` 视觉追踪、`PrintWindow` 后台截屏、`PostMessageW -> WebView2 CDP` 后台键鼠与 3D 相对视角驱动、`WH_KEYBOARD_LL`/`WH_MOUSE_LL` 物理输入让权监测、`ViGEmBus` 虚拟 Xbox 手柄驱动、**3D 自由飞行与安全迫降（`fly-bearing` / `land`）+ 闭环 POI 自动清扫（`hunt-pois`）**、**2.5D 大地图代价网格 + A\* 寻路 + 在线障碍记忆**、**模板匹配 + RapidOCR 语义感知与异常复苏**，以及 **可选零 PyTorch ONNX YOLO 3D 目标检测插件**）。
+
+## macOS 云游戏入口
+
+macOS 上的 `python azp.py` 会自动路由至 `azp_macos/cli.py`，通过专用 Chrome 和 CDP 后台操作《云·蓝色星原》。专用浏览器保存自己的游戏登录，支持重连、宽屏坐标、截图、探索和 `farm-crystal` 清体力；底层复用 `azp/` 中零平台 I/O 依赖的纯核心模块（`_compat`、`coords`、2.5D 寻路、YOLO/CV 检测、OCR 与语义感知）。安装、模块架构和运行方法见 [macOS 使用指南](docs/macos.md)。
 
 ## 模块结构
 
-- [azp.py](azp.py)：统一命令行入口（支持 `--backend pc|mumu|cloud` 及别名 `cloud_web`/`cloudweb`，`AZP_BACKEND`/`AZP_CLOUD_*`/`AZP_MUMU_*` 环境变量，内置 `cloud launch/status/close/build` 生命周期管理）
-- [azp/cloud.py](azp/cloud.py)：内置云游戏后端（面向原生 C++20/WebView2 `CloudShell` 窗口 `Azp.CloudShell`，`PrintWindow` 纯后台截屏、`PostMessageW` 后台键鼠/滚轮/`WM_CHAR` 文本与 `MK_XBUTTON2` 3D 相对视角旋转、`1920×1080` 逻辑坐标自动等比缩放至 `1280×720` 物理客户区、支持 `manjuu` / `manjuu-alt` / `163` 预设或自定义 URL、独立持久化的 `cache/cloud-shell/WebView2` 登录态目录）
+代码采用**跨平台纯核心 + 平台门面 + 领域子命令**的分层架构；原有门面模块（`azp/cloud.py`、`azp/actions.py`、`azp/nav.py`、`azp/navmesh.py`、`azp/ocr_tpl.py`、`azp/detector.py` 与 `azp_macos/bridge.py` 等）保持完整重导出以兼容外部导入。
+
+### 命令行入口与域拆分
+- [azp.py](azp.py)：轻量统一命令行入口与兼容门面（macOS 自动转交 `azp_macos/cli.py`，支持 `--backend pc|cloud` 及别名 `cloud_web`/`cloudweb`，`AZP_BACKEND`/`AZP_CLOUD_*` 环境变量，惰性加载子命令处理器）
+- [azp/cli/](azp/cli/)：Windows 域拆分 CLI 包 — [azp/cli/__init__.py](azp/cli/__init__.py)（`build_parser()` 与 `main()`）、[azp/cli/common.py](azp/cli/common.py)（全局 Cloud 参数与公共辅助）、[azp/cli/input_cmds.py](azp/cli/input_cmds.py)（窗口/截屏/键鼠）、[azp/cli/gameplay_cmds.py](azp/cli/gameplay_cmds.py)（探索/领奖/家园/协作/小游戏）、[azp/cli/nav_cmds.py](azp/cli/nav_cmds.py)（导航/飞行/POI 清扫/2.5D 寻路）、[azp/cli/perception_cmds.py](azp/cli/perception_cmds.py)（视觉/OCR/异常恢复/YOLO）、[azp/cli/cloud_cmds.py](azp/cli/cloud_cmds.py)（CloudShell 生命周期与后台手柄探测）
+
+### 跨平台纯核心基础层（零 Win32 / macOS I/O 依赖）
+- [azp/_compat.py](azp/_compat.py)：基于 OpenCV/NumPy 的 `scipy.ndimage` / `scipy.signal` 兼容层（`azp_macos/_compat.py` 为兼容重导出垫片）
+- [azp/coords.py](azp/coords.py)：基于锚点的响应式坐标映射（`CanvasGeometry`、`infer_anchor`、`UI_POINTS` 及轮盘/星之旅录/红点坐标常量；`azp_macos/coords.py` 为兼容重导出垫片）
+- [azp/backend.py](azp/backend.py)：零 Win32 依赖的活跃后端协议与注册表（`BackendProtocol`、`get_active_backend` / `use_backend` / `is_cloud_active`）
+- [azp/vision.py](azp/vision.py)：1920×1080 校准的大世界 HUD（含 `Q` 技能槽 / 高空飞行 `G` 卡槽兜底、字幕防遮挡且带上限防高亮地面误触的飞行态检测 `is_flying`，以及非战斗血条绯红扣血检测 `hazard_vignette`）/ 夜间蓝黑与日间浅白加载屏 / `[F]` 交互条 / 奇波解谜发光与 `[Q]` 提示徽标 / 确认弹窗 / 战斗血条（含 `y=80..740` 顶部世界头目大血条）/ 顶部红点 / 截图后处理与 UID 打码（`to_rgb_1080`、`postprocess_capture`、`mask_uid_image`）
+- [azp/minimap.py](azp/minimap.py)：纯离线小地图感知（POI 连通域聚类、自动适配 CloudShell 720p H.264 柔化白标 `192`+低饱和度阈值、PCA 窄尖端玩家朝向估计 + 720p 金箭头色偏兜底、`is_home_ranch` 家园判定）
+
+### 跨平台感知与 2.5D 寻路（去重纯核心 + 平台门面）
+- **2.5D 大地图寻路**：纯核心拆分为 [azp/navmesh_memory.py](azp/navmesh_memory.py)（在线障碍记忆、轨迹、3D 传送门与静态多边形禁行区 No-Go）、[azp/navmesh_bake.py](azp/navmesh_bake.py)（大地图语义代价网格烘焙与禁行区栅格化）、[azp/navmesh_planner.py](azp/navmesh_planner.py)（EDT 净空走廊权重、8 邻域 A\* / Dijkstra 寻路、净空约束拉直与反死锁 `push_through` 自愈）、[azp/navmesh_localize.py](azp/navmesh_localize.py)（锚点感知小地图地形定位与调试轨迹叠加）；由 [azp/navmesh_runner.py](azp/navmesh_runner.py) + [azp/navmesh.py](azp/navmesh.py)（Windows 门面）与 [azp_macos/navmesh.py](azp_macos/navmesh.py)（macOS 门面）封装闭环执行（`nav-bake` / `nav-plan` / `nav-obstacle` / `nav-localize` / `nav-goto`，支持 `ground` / `fly` 双层模式）
+- **ONNX YOLO 与混合 CV 检测**：纯核心拆分为 [azp/detector_yolo.py](azp/detector_yolo.py)（零 PyTorch ONNXRuntime YOLOv8/YOLO11 推理、letterbox 与 NMS 解码）、[azp/detector_cv.py](azp/detector_cv.py)（坐骑光环与抗夜空/720p 菜鸡 `R` 声呐蓝标 CV + `HybridDetector` 基类）、[azp/detector_dataset.py](azp/detector_dataset.py)（UID 打码训练集冷启动与自动预标注）；由 [azp/detector.py](azp/detector.py) / [azp_macos/detector.py](azp_macos/detector.py) 提供平台门面（`yolo-detect` / `yolo-bench` / `yolo-init-dataset` / `yolo-prelabel`）
+- [scripts/train_yolo.py](scripts/train_yolo.py)：复用 `azp/detector_yolo.py` 解码合约，在独立 Python 3.12 训练环境（`.venv-train`）下执行 YOLO11n 10 类训练、验证、ONNX 导出（`models/azp_yolo.onnx` + `models/azp_yolo_metrics.json`）及验证集预测可视化（`yolo_dataset/_qc/preds/`）
+- **模板匹配 + RapidOCR 语义感知与异常复苏**：纯核心拆分为 [azp/ocr_engine.py](azp/ocr_engine.py)（RapidOCR ONNX 引擎与 OpenCV `TM_CCOEFF_NORMED` 模板匹配 + `templates/` 图标库）、[azp/screen_semantics.py](azp/screen_semantics.py)（`read-f` 含 720p 紧裁剪兜底与 `photo_spot` / `facility` / `built_facility` 分类、`hud-markers` 3D 悬浮距离标、`map-pois` 大地图 POI 提取、`check-anomaly` 死亡/教学/维修材料 `0/10` 校验）；Windows 实机恢复由 [azp/recovery.py](azp/recovery.py) + [azp/ocr_tpl.py](azp/ocr_tpl.py) 提供，macOS 经由 [azp_macos/ocr_tpl.py](azp_macos/ocr_tpl.py) 提供
+
+### Windows 后端、输入与大世界玩法模块
+- [azp/cloud_protocol.py](azp/cloud_protocol.py) & [azp/cloud_config.py](azp/cloud_config.py)：纯标准库 CloudShell `PostMessageW` 协议打包（VK/扩展键 `lParam`、`WM_CHAR` UTF-16 代理对、`MK_XBUTTON2` 相对视角分步钳位）与 URL 预设/可执行文件配置解析
+- [azp/cloud.py](azp/cloud.py)：内置云游戏后端（面向原生 C++20/WebView2 `CloudShell` 窗口 `Azp.CloudShell`，`PrintWindow` 纯后台截屏、`PostMessageW` 后台键鼠/滚轮/`WM_CHAR` 文本与 `MK_XBUTTON2` 3D 相对视角旋转、`1920×1080` 逻辑坐标自动等比缩放至 `1280×720` 物理客户区、支持 `manjuu` / `manjuu-alt` / `163` 预设或自定义 URL、独立持久化的 `cache/cloud-shell/WebView2` 登录态目录，接入 `azp/backend.py` 活跃后端注册表）
 - [CloudShell/](CloudShell/)：原生 Windows C++20 WebView2 云游戏壳（静态 CRT `/MT` + 静态 `WebView2LoaderStatic.lib`，输出单文件 `CloudShell/dist/azp-cloud.exe`，内置反遮挡休眠参数、`InputBridge` 与 `cloud_policy.js` 指针锁定/前台状态桥接）
-- [azp/mumu.py](azp/mumu.py)：MuMu 模拟器后端（参考 MAA `MumuExtras`/`MumuController`/`AdbController`），支持自动发现安装路径、`MuMuManager.exe info -v all` 实例枚举与包名（`com.manjuu.promilia`）display 自动绑定、版本门控（`>= 6.3.2.0`）、**截图增强**（`nemu_capture_display` 纯后台 ~14ms 1920×1080 RGBA 截屏）与**触控增强**（`nemu_input_event_finger_touch_down/up` 多指触控、平滑滑动、虚拟摇杆多指并发、`nemu_input_event_key_down/up` Linux 键码映射、`nemu_input_text` 及 ADB 降级）
 - [azp/win.py](azp/win.py)：PC 端 DPI 感知窗口定位（含 `IsIconic` 最小化窗口自动检测与 `SW_RESTORE` 恢复）、焦点管理、前台/后台 `PrintWindow` 客户区截屏、`user_idle_seconds()` 空闲检测、UIPI 管理员权限预检
 - [azp/input_ctl.py](azp/input_ctl.py)：基于 `SendInput` 硬件扫描码（`KEYEVENTF_SCANCODE`）的键鼠控制器、3D 相对视角旋转、地图拖拽与滚轮缩放
 - [azp/gamepad.py](azp/gamepad.py)：基于本机 `ViGEmBus` / `ViGEmClient.dll` 的虚拟 Xbox 360 手柄驱动
-- [azp/vision.py](azp/vision.py)：1920×1080 校准的大世界 HUD（含 `Q` 技能槽 / 高空飞行 `G` 卡槽兜底、字幕防遮挡且带上限防高亮地面误触的飞行态检测 `is_flying`，以及非战斗血条绯红扣血检测 `hazard_vignette`） / 夜间蓝黑与日间浅白加载屏 / `[F]` 交互条 / 奇波解谜发光与 `[Q]` 提示徽标 / 确认弹窗 / 战斗血条 / 顶部红点 / 小地图 POI / 截图 UID 打码（`mask_uid_image`）
-- [azp/nav.py](azp/nav.py)：小地图 POI 连通域聚类、玩家朝向角度估计（PCA 窄尖端宽窄比 + 180° 翻转护栏）、地面按罗盘方位导航（`goto-bearing`）、**3D 自由飞行导航（`fly-bearing`，校准 `5.8/5.5 px/deg` 飞行偏航闭环 + `W+Space` 斜爬坡 + 永不按 `S` + 毒雾扣血熔断）与限时下降与落地状态检查（`land`）**、**闭环小地图 POI 自动清扫（`hunt-pois`，遇崖切飞行、自动解谜/建设施/跳过已建建筑/清怪拾取/人工让权）**，以及奇波解谜全属性自动轮询求解（`solve-puzzle`）
-- [azp/navmesh.py](azp/navmesh.py)：纯视觉 **2.5D 大地图代价网格 + EDT 净空走廊权重 + 8 邻域 A\* 寻路 + 净空约束拉直/过弯收敛 + 静态多边形禁行区（No-Go）+ 在线障碍记忆与反死锁 `push_through` 自愈 + 3D 传送/跳跃有向边 + 小地图地形定位 + 轨迹对比导出**（`nav-bake` / `nav-plan` / `nav-obstacle` / `nav-localize` / `nav-goto`，支持 `ground` / `fly` 双层模式）
-- [azp/ocr_tpl.py](azp/ocr_tpl.py)：**模板匹配（OpenCV `TM_CCOEFF_NORMED` + `templates/` 图标库）+ RapidOCR（ONNX）** 语义感知与异常自动恢复（`ocr` / `read-f` / `hud-markers` / `map-pois` / `check-anomaly` / `recover`，覆盖大地图 POI 提取、3D 悬浮距离标解析、`[F]` 文本分类含未建 `facility` vs 已建 `built_facility` 如 `元素祭坛`/`采集小屋`/`伐木场`/`星辉矿场`、死亡复苏 / 教学弹窗 / 维修材料 `0/10` 校验）
-- [azp/detector.py](azp/detector.py)：**可选轻量 ONNX YOLO（YOLOv8/YOLO11）3D 目标检测插件 + 混合 CV 降级 + 数据集冷启动/预标注管线**（`yolo-detect` / `yolo-bench` / `yolo-init-dataset` / `yolo-prelabel`，零 PyTorch 运行时，未放权重时自动降级模板 + 抗蓝水晶山/发光种子 CV）
-- [azp/actions.py](azp/actions.py)：可中断跑图收集、骑乘（`mount`）、360° 侦察（`scan360`）、奇波轮盘解谜（`kibo-puzzle`）、世界地图切换（`world-map`）、地图传送+边缘自动居中+等待加载（`teleport`）、退出家园（`exit-home`）、星结捕获（`capture`）、自动战斗切人（`combat`）、自动大世界巡逻（`explore`）及日常/游记/山谷秘藏/星临旅记/星临图志领奖（`claim-daily` / `claim-valley` / `claim-events` / `claim-codex` / `build-facility`）
-- [azp/minigames.py](azp/minigames.py)：100Hz/25Hz `BitBlt` 实时视觉小游戏求解器（`solve-zuzanka` 11/12 三星通关、`solve-race` 坐骑挑战支持 ONNX YOLO 或抗水晶山白核 CV、`solve-cabbage` 变身菜鸡发光种子追踪）
+- [azp/actions.py](azp/actions.py)：核心可中断跑图收集、骑乘（`mount`）、360° 侦察（`scan360`）、奇波轮盘解谜（`kibo-puzzle`）、星结捕获（`capture`）、自动战斗切人（`combat`）、对话/弹窗推进与大世界巡逻（`explore`），同时兼容重导出 `azp/rewards.py` 与 `azp/world_ops.py`
+- [azp/rewards.py](azp/rewards.py)：一键领奖与增效设施建造（日常/游记 `claim-daily`、星之旅录 `claim-journal`、山谷秘藏全 4 行 `x=1390` 等级徽章 `claim-valley`、星临旅记 `claim-events`、星临图志 `claim-codex`、`build-facility`）
+- [azp/world_ops.py](azp/world_ops.py)：世界地图区域切换（`world-map`）、地图传送+抽屉关闭与边缘居中+等待加载（`teleport`）、退出家园（`exit-home`）及家园一键收取（`home-harvest`）
+- [azp/nav.py](azp/nav.py)：导航门面，提供地面按罗盘方位导航（`goto-bearing`，含 `95°` 180° 翻转护栏）与奇波解谜全属性自动轮询求解（`solve-puzzle`），并重导出 `azp/minimap.py`、`azp/flight.py` 与 `azp/poi_hunter.py`
+- [azp/flight.py](azp/flight.py)：**3D 自由飞行导航（`fly-bearing`，校准 `5.8/5.5 px/deg` 飞行偏航闭环 + `W+Space` 斜爬坡 + 永不按 `S` + 毒雾扣血熔断）与零坠伤安全降落（`land`）**
+- [azp/poi_hunter.py](azp/poi_hunter.py)：**闭环小地图 POI 自动清扫（`hunt-pois`，遇崖切飞行、自动解谜/建设施/跳过已建建筑/清怪拾取/人工让权）**
+- [azp/minigames.py](azp/minigames.py)：100Hz/25Hz `BitBlt` / CloudShell `PrintWindow` 实时视觉小游戏求解器（`solve-zuzanka` 11/12 三星通关、`solve-race` 坐骑挑战支持 ONNX YOLO 或抗水晶山白核 CV、`solve-cabbage` 变身菜鸡默认 27ms 抗夜空 `R` 声呐蓝标 CV + `--model` 可选 ONNX YOLO）
 - [azp/bg_play.py](azp/bg_play.py)：PC 端 `PrintWindow` + `ViGEmBus` 虚拟手柄后台探测模块（`bg-test` / `bg-explore`）
 - [azp/coop.py](azp/coop.py)：PC 端空闲协作探索模块（`coop-explore`，`PhysicalInputMonitor` 区分物理操作与注入 `SendInput`，人工动键鼠 ~30ms 内松键让权，支持自动退出家园）
-- [tests/test_offline.py](tests/test_offline.py)：基于实机（UID 已打码）截图的离线视觉、导航、家园/弹窗、UID 打码及 MuMu 索引/版本/键码回归测试
+
+### macOS 云游戏模块（`azp_macos/`）
+- **本地 CDP 桥接与浏览器生命周期**：[azp_macos/bridge_auth.py](azp_macos/bridge_auth.py)（回环校验与令牌文件）、[azp_macos/bridge_client.py](azp_macos/bridge_client.py)（HTTP 客户端）、[azp_macos/bridge_server.py](azp_macos/bridge_server.py)（CDP 发现与会话服务）、[azp_macos/bridge_launcher.py](azp_macos/bridge_launcher.py)（守护进程启停与文件锁）、[azp_macos/bridge.py](azp_macos/bridge.py)（兼容门面）、[azp_macos/cdp_ws.py](azp_macos/cdp_ws.py)（零依赖 RFC-6455 WebSocket + CDP）、[azp_macos/isolated_chrome.py](azp_macos/isolated_chrome.py)（独立 Chrome 配置目录）、[azp_macos/cloud.py](azp_macos/cloud.py)（云游戏会话管理）
+- **系统探针、画布与键鼠**：[azp_macos/os_probe.py](azp_macos/os_probe.py)（CoreGraphics HID 空闲时间与前台应用检测）、[azp_macos/web_win.py](azp_macos/web_win.py)（画布检查、浏览器内压缩截屏与窗口缩放）、[azp_macos/input_ctl.py](azp_macos/input_ctl.py)（CDP 键鼠与 WellLink 相对视角）、[azp_macos/vision.py](azp_macos/vision.py)（任意宽高比响应式 HUD 检测）
+- **导航、玩法、清体力与 CLI**：[azp_macos/nav_common.py](azp_macos/nav_common.py)（共享导航常量与按键保持，解耦 `actions.py`/`nav.py` 循环依赖）、[azp_macos/actions.py](azp_macos/actions.py)、[azp_macos/nav.py](azp_macos/nav.py)、[azp_macos/minigames.py](azp_macos/minigames.py)、[azp_macos/cli_parsers.py](azp_macos/cli_parsers.py)（6 域子命令参数解析器）与 [azp_macos/cli.py](azp_macos/cli.py)（命令分发入口）；结晶清体力（`farm-crystal`）拆分为 [azp_macos/crystal_session.py](azp_macos/crystal_session.py)、[azp_macos/crystal_ui.py](azp_macos/crystal_ui.py)、[azp_macos/crystal_battle.py](azp_macos/crystal_battle.py) 与 [azp_macos/crystals.py](azp_macos/crystals.py)
+
+### 测试套件
+- [tests/test_offline.py](tests/test_offline.py)：基于实机（UID 已打码）截图的离线视觉、导航、家园/弹窗及 UID 打码回归测试
 - [tests/test_cloud.py](tests/test_cloud.py)：CloudShell URL 预设、CLI 参数构造、VK/扩展键 `lParam`、`WM_CHAR` UTF-16 代理对、`MK_XBUTTON2` 3D 相对视角分步钳位、`1920×1080 -> 1280×720` 坐标缩放及 `--backend cloud` 全链路离线单元测试
+- [tests/test_navmesh.py](tests/test_navmesh.py)：2.5D 代价图烘焙、EDT 净空、禁行区、A\* 寻路、`push_through` 自愈与 CLI 集成离线测试
+- [tests/macos/](tests/macos/)：macOS 离线回归（[tests/macos/test_offline.py](tests/macos/test_offline.py)、[tests/macos/test_navmesh.py](tests/macos/test_navmesh.py)）与 `unittest` 全量套件（覆盖桥接模式、独立 Chrome、后端、感知、导航与 `farm-crystal` 清体力）
 
 ### CloudShell 自定义奇波轮盘
 
@@ -44,14 +76,17 @@ python azp.py wumi-receipt --site W12 --observation discovery --before-region �
 ```powershell
 python azp.py map-register --source guide.png --target live-map.png --point 350 501 --source-crop 165 174 926 660
 ```
+
 ## 前置权限与环境说明
 
-- **PC 客户端**：`AzurPromilia.exe` 以管理员权限运行；请确保在**管理员权限终端**下运行，可通过 `python azp.py status` 确认 `privilege.can_send_input == true`。
-- **内置云游戏 CloudShell（零抢占前台、无需管理员权限）**：
+- **PC 客户端（`--backend pc`）**：`AzurPromilia.exe` 以管理员权限运行；请确保在**管理员权限终端**下运行，并通过 `python azp.py status` 确认 `privilege.can_send_input == true` 且窗口为 **`1920×1080`**（视觉函数会自动缩放，但 PC 端 `client_to_screen()` 点击与 GDI `BitBlt` 小游戏抓屏按 `1920×1080` 像素直出，不做等比缩放，因此原生 PC 端仅完整兼容 `1920×1080`）。
+- **内置云游戏 CloudShell（`--backend cloud`，零抢占前台、无需管理员权限）**：
   - 依赖 Windows 本机已安装的 Microsoft Edge WebView2 Runtime；构建阶段需要 Visual Studio 2022 C++ / CMake（首次运行 `python azp.py cloud build` 会自动下载并校验 WebView2 NuGet SDK，产物输出至 `CloudShell/dist/azp-cloud.exe`）。
   - 默认打开官方《云·蓝色星原》网页端（`manjuu` -> `https://azurpromilia.manjuu.com/cloudgame`），也可切换 `--cloud-url manjuu-alt`（`https://azurpromilia.manjuu.com/cloud/`）、`--cloud-url 163`（`https://cg.163.com`）或任意 `http(s)://` 地址；登录 Cookie 与缓存持久化保存在 `cache/cloud-shell/WebView2`。
-  - 所有操作通过 `PrintWindow` 后台截屏与 `PostMessageW -> WebView2 CDP` 投递，窗口被遮挡时依然可完整执行跑图、视角旋转、OCR、解谜与小游戏（逻辑坐标保持 `1920×1080`，自动等比缩放至 `1280×720` 物理客户区）。
-- **MuMu 模拟器（零抢占前台）**：通过 `external_renderer_ipc.dll` 直连渲染器 IPC，无需抢占前台焦点即可实现纯后台截图与多指触控；**触控增强**要求 `MuMuManager.exe version >= 6.3.2.0`（低于该版本自动降级 ADB）。注：实测手游端 `com.manjuu.promilia` 进入世界时可能触发腾讯 ACE 模拟器环境安全风险提示弹窗。
+  - **分辨率兼容（同时兼容 720p 与 1080p 及任意 16:9 尺寸）**：所有操作通过 `PrintWindow` 后台截屏与 `PostMessageW -> WebView2 CDP` 投递，逻辑坐标保持 `1920×1080` 并按物理客户区真实宽高自动等比缩放，视觉/OCR 统一归一化，`azp/minimap.py` 按截图宽度 `<= 1360` 自动切换 720p 抗压缩阈值与 1080p 原生阈值。默认 `1280×720`（截屏 ~20–25ms，流畅度高）；若显示器为 2K+ 或 100% DPI 缩放，可用 `--width 1920 --height 1080` 启动以获得 1:1 像素对齐与更高 OCR/模板识别稳定性（`PrintWindow` 单帧耗时约升至 ~40–55ms）。
+  - **云游戏网页悬浮球推荐设置**：网页悬浮球本身不支持切换分辨率（分辨率由 CloudShell 启动窗口尺寸 `--width/--height` 控制）；建议在悬浮球内将画质设为 **原画**、帧率 **60帧**、**开启画质增强**、**关闭网络状态显示**（减少画面压缩糊化与左下角/顶部额外叠加干扰）。
+- **大世界探索推荐配置**：
+  - **推荐坐骑**：**森彩灵蝶**（适合大世界探索与 `fly-bearing` / `hunt-pois` 自由飞行越崖，建议设为默认按 `T` 召唤坐骑）。
 
 ## 常用命令速查
 
@@ -59,6 +94,7 @@ python azp.py map-register --source guide.png --target live-map.png --point 350 
 # 0. 内置云游戏 CloudShell（纯后台零抢占前台，无需管理员权限）
 python azp.py cloud build                                   # 编译原生 C++20 WebView2 容器 -> CloudShell/dist/azp-cloud.exe
 python azp.py cloud launch                                  # 启动官方《云·蓝色星原》网页端 (默认 1280x720，自动保存登录态)
+python azp.py cloud launch --width 1920 --height 1080       # 以 1080p 启动（2K+ 屏/100% 缩放推荐，与 720p 无缝兼容）
 python azp.py cloud launch --url 163 --width 1280 --height 720  # 切换网易云游戏或自定义 URL
 python azp.py cloud status                                  # 查看容器进程、截屏耗时、HUD/红点/小地图状态
 python azp.py --backend cloud snap --out snaps/cloud.png    # 纯后台 PrintWindow 截屏
@@ -76,28 +112,13 @@ python azp.py bg-snap --out snaps/bg.png                    # PrintWindow 后台
 python azp.py pois                                          # 小地图玩家朝向与未完成 POI 方位聚类
 python azp.py scan360 --out-dir snaps/scout --prefix s1     # 4 方向 360° 全景侦察
 
-# 2. MuMu 模拟器（截图增强 + 触控增强，纯后台不抢前台）
-python azp.py mumu-list                                     # 枚举所有 MuMu 实例、版本与 IPC DLL 路径
-python azp.py mumu-status                                   # 查看 MuMu 截图/触控增强状态、display_id 与 HUD
-python azp.py mumu-test --frames 5 --out snaps/mumu.png     # 实测 5 帧 IPC 截图增强耗时并校验触控增强能力
-python azp.py mumu-snap --out snaps/m.png --grid            # 纯后台 MuMu IPC 1920x1080 截图
-python azp.py mumu-tap 960 825                              # 纯后台 MuMu IPC 多指触控点击
-python azp.py mumu-swipe 1180 480 780 480 --duration 0.25   # 纯后台 MuMu IPC 平滑滑动
-python azp.py mumu-key back                                 # 纯后台 MuMu IPC 按键（Android -> Linux 键码）
-python azp.py mumu-text "hello"                             # 纯后台 MuMu IPC 文本输入
-python azp.py --backend mumu --mumu-index 0 status          # 通过全局 --backend mumu 复用通用子命令
-
-# 3. 移动、罗盘导航、家园收取与地图传送
+# 2. 移动、罗盘导航、家园收取与地图传送
 python azp.py mount --select wolf                           # 切换指定奇波坐骑 (wolf 速800 / bird 速350)
 python azp.py home-harvest                                  # 进家园一键收取尘石/矿/木/结晶并自动返回大世界
 python azp.py exit-home                                     # 退出星临者的家园 (H -> 确认 -> 等待大世界 HUD)
 python azp.py goto-bearing 273.3 --sec 3.0                  # 对齐罗盘方位并冲刺拾取
-python azp.py key w+space --hold 0.5                      # PC 同时按住组合键，结束后释放各键
-python azp.py turn --dx 300 --steps 20 --step-delay 0.05   # 增大事件间隔，适配较慢的镜头响应
-python azp.py goto-bearing 273 --sec 2 --no-sprint --no-spam-f --turn-delay 0.05
-python azp.py fly-bearing 85 --sec 4.0 --climb 3.5 --land   # 3D 自由飞行导航（W+Space 越崖 + 3 轮飞行偏航对齐 + 毒雾熔断 + Ctrl 限时下降）
-python azp.py land                                          # 分段按 Ctrl 下降。返回 check_ground_contact 时，看清坐骑已接触地面后再用 mount 下坐骑
-python azp.py status                                        # PC 的 hud.mount_state 为 flying、on_foot 或 unknown
+python azp.py fly-bearing 85 --sec 4.0 --climb 3.5 --land   # 3D 自由飞行导航（W+Space 越崖 + 3 轮飞行偏航对齐 + 毒雾熔断 + Ctrl 零坠伤迫降）
+python azp.py land                                          # 从高空安全按 Ctrl 降落至触地后再按 T 下坐骑（零坠伤）
 python azp.py hunt-pois --steps 12 --idle-sec 15            # 闭环小地图 POI 自动清扫（遇崖切飞行、自动解谜/建设施/战斗拾取，动键鼠 ~30ms 让权）
 python azp.py nav-plan --name sprout_valley --start 820 540 --goal 1386 241 --clearance-weight 1.0 --preview snaps/plan.png --show-clearance  # EDT 净空走廊加权规划与净空可视化预览
 python azp.py nav-obstacle nogo-add --name sprout_valley --id cliff_a --nogo-mode ground --poly 900 400 980 400 980 480 900 480 --reason cliff  # 添加静态多边形禁行区
@@ -107,10 +128,7 @@ python azp.py nav-goto --name wolf_central --goal 1386 241 --mount --trace-out s
 python azp.py world-map sprout_valley                       # 切换世界地图至新芽山谷 / charlulu
 python azp.py teleport 890 610                              # 打开地图→点击锚点→点击传送→等待加载完成
 
-# 4. 解谜、捕获、战斗与小游戏
-python azp.py --backend cloud kibo-wheel                    # read the currently open custom wheel, with no input
-python azp.py kibo-wheel --frame snaps/wheel.png             # read an existing screenshot offline
-python azp.py --backend cloud kibo-puzzle thunder             # confirm the customized wheel and bottom-center lightning card
+# 3. 解谜、捕获、战斗与小游戏
 python azp.py kibo-puzzle light                             # 释放指定属性奇波解谜
 python azp.py solve-puzzle                                  # 自动轮询奇波轮盘属性直至解谜成功
 python azp.py capture --throws 1                            # 星结捕获奇波 (G + LMB)
@@ -119,17 +137,19 @@ python azp.py solve-zuzanka --max-drops 12 --lead 0.23      # 搭建祖赞卡之
 python azp.py solve-race --max-sec 65 --gain 0.30           # 坐骑挑战 25Hz 实时转向（支持 --model ONNX YOLO 或抗蓝水晶 CV）
 python azp.py solve-cabbage --max-sec 45                    # 变身菜鸡 25Hz 发光绿种子追踪（支持 --model ONNX YOLO）
 
-# 5. 模板匹配 + RapidOCR 语义感知、异常复苏 & ONNX YOLO 检测管线
+# 4. 模板匹配 + RapidOCR 语义感知、异常复苏 & ONNX YOLO 检测管线
 python azp.py map-pois --frame snaps/g3_map_now.png         # 提取大地图星脉/增效设施/头目坐标（直接喂给 nav-plan/nav-goto）
 python azp.py hud-markers                                   # 识别 3D 视野悬浮图标（宝箱/挑战/乌咪/奇波蛋）+ OCR 距离(m)
 python azp.py read-f                                        # OCR 读取当前 [F] 交互提示并分类
 python azp.py check-anomaly                                 # 检测死亡复苏/教学弹窗/修复材料不足/建造卡片/冻结气泡
 python azp.py recover --auto-confirm                        # 一键自动恢复异常界面回到大世界 HUD
 python azp.py yolo-detect                                   # 运行 ONNX YOLO（models/azp_yolo.onnx）或混合 CV/模板降级检测
+python azp.py yolo-bench --model models/azp_yolo.onnx       # 压测零 PyTorch ONNXRuntime 推理耗时与 FPS
 python azp.py yolo-init-dataset --max-images 120            # 从 snaps/ 自动采样并打码 UID 生成 Ultralytics 训练集框架
 python azp.py yolo-prelabel                                 # 使用模板+CV 自动生成初始 YOLO .txt 标注
+.venv-train\Scripts\python.exe scripts/train_yolo.py --epochs 50 --verify-azp-bench  # 在隔离 Py3.12 环境中训练 YOLO11n 并导出 models/azp_yolo.onnx
 
-# 6. 空闲协作、一键领奖与提交前工具
+# 5. 空闲协作、一键领奖与提交前工具
 python azp.py coop-explore --idle-sec 15 --steps 20         # PC 端空闲协作探索（物理动键鼠 ~30ms 立即让权）
 python azp.py claim-daily                                   # 一键领取 F5 日常活跃 + F2 游记奖励
 python azp.py claim-journal                                 # 一键领取 Y 星之旅录各页签任务与积分里程碑
@@ -138,4 +158,18 @@ python azp.py claim-events                                  # 安全领取 F1 �
 python azp.py claim-codex                                   # 一键领取 Esc -> 星临图志 -> 调查奖励
 python azp.py build-facility                                # 自动修复/建造附近增效设施 (F -> 确认/建造)
 python azp.py mask-uid snaps/a.png --out snaps/a_masked.png # 提交截图前对左下角 UID 进行纯色打码
+```
+
+## 参与贡献与开发规范
+
+欢迎提交 Issue 与 Pull Request。开发与提交前请先阅读 [开发与 PR 规范（CONTRIBUTING.md）](CONTRIBUTING.md)，遵守跨平台纯核心分层、Conventional Commits、文档同步与截图 UID 打码要求，并运行本地自检：
+
+```powershell
+ruff check .
+python tests/test_offline.py
+python tests/test_cloud.py
+python tests/test_navmesh.py
+python tests/macos/test_offline.py
+python tests/macos/test_navmesh.py
+python -m unittest discover -s tests/macos
 ```

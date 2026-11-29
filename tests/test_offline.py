@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from azp import coop, detector, mumu, nav, navmesh, ocr_tpl, vision
+from azp import coop, detector, nav, navmesh, ocr_tpl, vision  # noqa: E402
 
 SNAPS = os.path.join(ROOT, "snaps")
 
@@ -158,25 +158,7 @@ def run_tests() -> None:
     res_mask = vision.mask_uid_image(dummy)
     assert res_mask["uid_box"] == [107, 1037, 363, 1080], res_mask
 
-    # 8. MuMu index parsing, input version gate (>= 6.3.2.0), and keycode mapping (matching MAA)
-    assert mumu.parse_mumu_index("emulator-5554") == 0
-    assert mumu.parse_mumu_index("emulator-5556") == 1
-    assert mumu.parse_mumu_index("127.0.0.1:16384") == 0
-    assert mumu.parse_mumu_index("127.0.0.1:16416") == 1
-    assert mumu.parse_mumu_index("127.0.0.1:16388") == 32  # >= 32 bit-swizzle
-    assert mumu.parse_mumu_index("127.0.0.1:7555") == 0
-    assert mumu.parse_mumu_index("127.0.0.1:5555") == 0
-    assert mumu.is_input_version_supported("6.3.1.9") is False
-    assert mumu.is_input_version_supported("6.3.2.0") is True
-    assert mumu.is_input_version_supported("6.8.8.0") is True
-    assert mumu.is_input_version_supported("6.4") is True
-    assert mumu.resolve_linux_keycode("esc") == 1
-    assert mumu.resolve_linux_keycode("w") == 17
-    assert mumu.resolve_linux_keycode("space") == 57
-    assert mumu.resolve_linux_keycode("back") == 158
-    assert mumu.resolve_linux_keycode(111) == 1
-
-    # 9. 2.5D world-map costmap baking, A* ground vs fly, online obstacle replanning & 3D portal edges
+    # 8. 2.5D world-map costmap baking, A* ground vs fly, online obstacle replanning & 3D portal edges
     syn = Image.new("RGB", (1920, 1080), (42, 86, 42))  # Flat green grass
     dr = ImageDraw.Draw(syn)
     # Paint a large blue lake blocking the direct horizontal line y=400..700, x=750..1150
@@ -311,6 +293,43 @@ def run_tests() -> None:
     sonar_dets = detector.detect_cabbage_seeds_cv(syn_sonar)
     assert len(sonar_dets) >= 1 and abs(sonar_dets[0].cx - 1400.0) < 12.0 and sonar_dets[0].score >= 0.90, sonar_dets
 
+    # CloudShell 720p night-sky-proof test: reject night sky stars & blue quest flower (R>=82 / B<=180),
+    # while still catching H.264-softened R-sonar badges (core ~190..210)
+    syn_night = np.full((1080, 1920, 3), (38, 62, 118), dtype=np.uint8)
+    syn_night[240:270, 520:550] = (92, 140, 205)   # blue quest flower / sky patch (R>78) -> reject
+    syn_night[250:260, 530:540] = (235, 240, 248)  # bright star core inside sky -> reject
+    syn_night[520:548, 1280:1308] = (28, 155, 232)  # real 720p electric-blue R-sonar badge
+    syn_night[529:539, 1289:1299] = (195, 208, 218)  # 720p H.264-softened white star core
+    night_dets = detector.detect_cabbage_seeds_cv(syn_night)
+    assert len(night_dets) == 1 and abs(night_dets[0].cx - 1294.0) < 12.0, night_dets
+
+    # 12. CloudShell 1280x720 low-res minimap POI + yellow-arrow chroma-shift recovery + photo_spot + boss HP bar
+    syn_cloud = np.full((720, 1280, 3), (48, 88, 52), dtype=np.uint8)
+    # Place H.264-softened white POI (RGB ~208, < 228 PC threshold) at minimap (+36, -24) in 1920x1080 -> scaled to 720p
+    px_c = int(round((143 + 36) * 1280 / 1920))
+    py_c = int(round((121 - 24) * 720 / 1080))
+    syn_cloud[py_c - 4 : py_c + 4, px_c - 4 : px_c + 4] = (208, 210, 212)
+    # Place H.264 chroma-shifted golden player arrow pointing East (tip toward +x) at minimap center (143, 121)
+    cx_c = int(round(143 * 1280 / 1920))
+    cy_c = int(round(121 * 720 / 1080))
+    syn_cloud[cy_c - 3 : cy_c + 4, cx_c - 4 : cx_c + 2] = (218, 198, 158)  # base (B=158 > 140 PC cap)
+    syn_cloud[cy_c - 1 : cy_c + 2, cx_c + 2 : cx_c + 7] = (224, 204, 162)  # pointed east tip
+    cloud_img = Image.fromarray(syn_cloud)
+    c_pois = nav.detect_minimap_pois(cloud_img)
+    assert len(c_pois) >= 1 and 35.0 <= c_pois[0]["bearing_deg"] <= 75.0, c_pois
+    c_head = nav.estimate_player_heading(cloud_img)
+    assert c_head is not None and (60.0 <= c_head <= 120.0), c_head
+
+    # Photo spot interaction classification
+    assert ocr_tpl._classify_interact_text("寻觅潜影") == "photo_spot"
+    assert ocr_tpl._classify_interact_text("拍照") == "photo_spot"
+
+    # Top-center World Boss HP bar (y=92..98) triggers in_combat=True
+    boss_arr = np.asarray(_load("lake_puz2.png").convert("RGB"), dtype=np.uint8).copy()
+    boss_arr[92:98, 720:1180] = (232, 42, 42)
+    boss_hud = vision.check_hud_state(Image.fromarray(boss_arr))
+    assert boss_hud["in_combat"] is True and boss_hud["enemy_bar_rows"] >= 5, boss_hud
+
     # Test HybridDetector fallback + dataset scaffold + prelabel round-trip in temp dir
     hd = detector.HybridDetector(model_path=None)
     assert hd.backend_name == "hybrid_cv_template"
@@ -323,6 +342,8 @@ def run_tests() -> None:
         pre_info = detector.prelabel_yolo_dataset(dataset_dir=ds_dir, min_score=0.75)
         assert pre_info["ok"] is True, pre_info
 
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print(
         "ALL_OFFLINE_TESTS_PASSED",
         {

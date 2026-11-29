@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw
 
-from azp import actions, kibo_wheel, nav, vision
+from azp import actions, backend, kibo_wheel, nav, poi_hunter, vision
 
 
 def wheel_frame(*, missing=(), banner=True):
@@ -98,7 +98,7 @@ class WheelActionTests(unittest.TestCase):
         self.backend = Mock()
         self.window = object()
         for patcher in (
-            patch.object(actions.cloud, "get_active_cloud_backend", return_value=self.backend),
+            patch.object(actions.backends, "get_active_backend", return_value=self.backend),
             patch.object(actions, "ensure_focus", return_value=self.window),
             patch.object(actions.vision, "check_hud_state", return_value={"in_world_hud": True, "near_kibo_puzzle": True}),
             patch.object(actions.time, "sleep"),
@@ -172,7 +172,7 @@ class WheelActionTests(unittest.TestCase):
         self.backend.click.assert_called_once_with(960, 664, hold=.08, gw=self.window)
 
     def test_uncalibrated_pc_wind_does_not_take_focus_or_send_input(self):
-        with patch.object(actions.cloud, "get_active_cloud_backend", return_value=None), patch.object(actions, "ensure_focus") as focus:
+        with patch.object(actions.backends, "get_active_backend", return_value=None), patch.object(actions, "ensure_focus") as focus:
             result = actions.kibo_puzzle("wind")
         self.assertEqual(result["reason"], "element_not_calibrated_for_pc")
         focus.assert_not_called()
@@ -205,6 +205,40 @@ class WheelActionTests(unittest.TestCase):
         self.assertEqual(result["blocked"], "unrecognized_wheel_layout")
         cast.assert_called_once()
         interact.assert_not_called()
+
+
+    def test_cloud_poi_hunter_does_not_cast_or_claim_without_review(self):
+        entry = {}
+        state = poi_hunter._HuntState()
+        with patch.object(backend, "is_cloud_active", return_value=True), patch.object(
+            poi_hunter.ctl, "tap"
+        ) as tap, patch.object(actions, "interact_spam") as interact:
+            poi_hunter._handle_puzzle_step(self.window, state, entry, None, 1)
+        tap.assert_not_called()
+        interact.assert_not_called()
+        self.assertEqual(state.stats["puzzles_solved"], 0)
+        self.assertEqual(entry["result"]["blocked"], "manual_puzzle_confirmation_required")
+
+
+class WheelCliTests(unittest.TestCase):
+    def test_saved_frame_skips_cloud_initialization(self):
+        import contextlib
+        import io
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from azp import cli
+
+        with tempfile.TemporaryDirectory() as directory:
+            frame = Path(directory) / "wheel.png"
+            wheel_frame().save(frame)
+            argv = ["azp", "--backend", "cloud", "kibo-wheel", "--frame", str(frame)]
+            out = io.StringIO()
+            with patch("sys.argv", argv), patch.object(cli, "_open_cloud") as open_cloud, contextlib.redirect_stdout(out):
+                cli.main()
+        open_cloud.assert_not_called()
+        self.assertIn("wind", json.loads(out.getvalue())["elements"])
 
 
 if __name__ == "__main__":

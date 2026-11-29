@@ -6,7 +6,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from azp import input_ctl as ctl, nav, navmesh
+from azp import input_ctl as ctl, flight, nav, navmesh
 
 
 FLIGHT = {"in_world_hud": True, "is_flying": True}
@@ -18,16 +18,16 @@ class FlightTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
-        self.focus = stack.enter_context(patch.object(nav, "focus_game"))
-        stack.enter_context(patch.object(nav, "capture_client"))
-        self.hud = stack.enter_context(patch.object(nav.vision, "check_hud_state", return_value=FLIGHT))
-        self.diff = stack.enter_context(patch.object(nav.vision, "frame_diff", return_value=0.0))
-        stack.enter_context(patch.object(nav.ocr_tpl, "is_ocr_available", return_value=True))
-        self.ocr = stack.enter_context(patch.object(nav.ocr_tpl, "ocr_roi", return_value={"items": []}))
+        self.focus = stack.enter_context(patch.object(flight, "focus_game"))
+        stack.enter_context(patch.object(flight, "capture_client"))
+        self.hud = stack.enter_context(patch.object(flight.vision, "check_hud_state", return_value=FLIGHT))
+        self.diff = stack.enter_context(patch.object(flight.vision, "frame_diff", return_value=0.0))
+        stack.enter_context(patch.object(flight.ocr_tpl, "is_ocr_available", return_value=True))
+        self.ocr = stack.enter_context(patch.object(flight.ocr_tpl, "ocr_roi", return_value={"items": []}))
         self.hold = stack.enter_context(patch.object(ctl, "hold_keys"))
         self.tap = stack.enter_context(patch.object(ctl, "tap"))
         self.align = stack.enter_context(patch.object(nav, "approach_poi", return_value={"hud_after": FLIGHT}))
-        stack.enter_context(patch.object(nav, "detect_minimap_pois", return_value=[]))
+        stack.enter_context(patch.object(flight.minimap, "detect_minimap_pois", return_value=[]))
 
     def test_nonworld_or_missing_hints_do_not_trigger_input(self):
         for hud in (MENU, AMBIGUOUS):
@@ -41,7 +41,7 @@ class FlightTests(unittest.TestCase):
 
     def test_recognizes_flight_even_if_fast_hud_hint_is_missing(self):
         self.ocr.return_value = {"items": [{"text": "降低高度 Ctrl"}]}
-        self.assertEqual(nav.detect_mount_state(None, AMBIGUOUS), "flying")
+        self.assertEqual(flight.detect_mount_state(None, AMBIGUOUS), "flying")
 
     def test_takeoff_is_verified_before_sending_movement(self):
         self.hud.return_value = AMBIGUOUS
@@ -55,7 +55,7 @@ class FlightTests(unittest.TestCase):
         self.align.assert_not_called()
 
     def test_timeout_caps_last_pulse_and_preserves_mount(self):
-        with patch.object(nav.time, "monotonic", side_effect=[10.0, 10.0, 10.25]):
+        with patch.object(flight.time, "monotonic", side_effect=[10.0, 10.0, 10.25]):
             result = nav.safe_land(max_sec=0.25)
         self.hold.assert_called_once_with(["ctrl"], 0.25)
         self.assertEqual(result["reason"], "descent_timeout")
@@ -142,10 +142,10 @@ class InputTests(unittest.TestCase):
         cli = runpy.run_path(str(Path(__file__).resolve().parents[1] / "azp.py"))
         for chord in ("w+missing", "ctrl+lctrl"):
             args = argparse.Namespace(key=chord, repeat=1, hold=0.5, interval=0.1)
-            with patch.dict(cli["cmd_key"].__globals__, focus_game=Mock()) as namespace:
+            with patch("azp.win.focus_game") as focus:
                 with self.assertRaises(ValueError):
                     cli["cmd_key"](args)
-                namespace["focus_game"].assert_not_called()
+                focus.assert_not_called()
 
     def test_rejected_second_key_releases_only_pressed_keys(self):
         with patch.object(ctl, "key_down", side_effect=[None, OSError()]), patch.object(ctl, "key_up") as up:
