@@ -1,9 +1,11 @@
 """Exercise the macOS CLI with real CDP in a disposable, headless Chrome profile."""
 from __future__ import annotations
 
+import errno
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -11,6 +13,8 @@ import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
+
+from contextlib import contextmanager
 
 from PIL import Image
 
@@ -26,7 +30,57 @@ CHROME = Path(os.environ.get(
 ))
 
 
+@contextmanager
+def disposable_chrome_directory():
+    """Allow Chrome helpers a bounded interval to finish writing after exit."""
+    directory = tempfile.mkdtemp()
+    try:
+        yield directory
+    finally:
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                shutil.rmtree(directory)
+                break
+            except FileNotFoundError:
+                if not Path(directory).exists():
+                    break
+                raise
+            except OSError as exc:
+                if exc.errno != errno.ENOTEMPTY or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+
+
 class CloudUnitTests(unittest.TestCase):
+    def test_disposable_profile_retries_directory_not_empty(self) -> None:
+        with patch.object(tempfile, "mkdtemp", return_value="disposable"), patch.object(
+            shutil, "rmtree", side_effect=[OSError(errno.ENOTEMPTY, "busy"), None]
+        ) as remove, patch.object(time, "sleep") as sleep:
+            with disposable_chrome_directory() as directory:
+                self.assertEqual(directory, "disposable")
+        self.assertEqual(remove.call_count, 2)
+        sleep.assert_called_once_with(0.1)
+
+    def test_disposable_profile_does_not_hide_other_cleanup_errors(self) -> None:
+        with patch.object(tempfile, "mkdtemp", return_value="disposable"), patch.object(
+            shutil, "rmtree", side_effect=PermissionError(errno.EACCES, "denied")
+        ) as remove:
+            with self.assertRaises(PermissionError), disposable_chrome_directory():
+                pass
+        remove.assert_called_once_with("disposable")
+
+    def test_disposable_profile_does_not_retry_past_deadline(self) -> None:
+        with patch.object(tempfile, "mkdtemp", return_value="disposable"), patch.object(
+            shutil, "rmtree", side_effect=OSError(errno.ENOTEMPTY, "busy")
+        ) as remove, patch.object(time, "monotonic", side_effect=[0.0, 5.0]), patch.object(
+            time, "sleep"
+        ) as sleep:
+            with self.assertRaises(OSError), disposable_chrome_directory():
+                pass
+        remove.assert_called_once_with("disposable")
+        sleep.assert_not_called()
+
     def test_manjuu_preset_aligned_and_mumu_removed(self) -> None:
         self.assertEqual(cloud.URL_PRESETS["manjuu"], "https://azurpromilia.manjuu.com/cloudgame")
         self.assertEqual(cloud.DEFAULT_URL, "https://azurpromilia.manjuu.com/cloudgame")
@@ -129,7 +183,7 @@ class CloudUnitTests(unittest.TestCase):
 @unittest.skipUnless(CHROME.is_file(), "Set AZP_TEST_CHROME to a local Chromium executable")
 class ChromeIntegration(unittest.TestCase):
     def test_isolated_cloud_session(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
+        with disposable_chrome_directory() as directory:
             root = Path(directory)
             profile = root / "profile"
             fixture = root / "game.html"
